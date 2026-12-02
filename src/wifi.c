@@ -1,7 +1,8 @@
-// The Wi-Fi signal, read on its own thread (iw takes a few ms, too long to wait for on the drawing thread): at once when
-// the kernel says the network changed (netlink: wlan0 up or down, an IP address got or lost), and every 3 s besides,
-// since there is no event for the signal getting weaker. Connected means a link to the router and an IPv4 address:
-// joined but still waiting on DHCP counts as off, as Jellyfin can't be reached yet.
+// The Wi-Fi link and signal, watched on its own thread: at once when the kernel says the network changed (netlink:
+// wlan0 up or down, an IP address got or lost), and every 3 s besides, since there is no event for the signal getting
+// weaker. Connected means wlan0's operstate is "up" and it has an IPv4 address: joined but still waiting on DHCP counts
+// as off, as Jellyfin can't be reached yet. Where /usr/sbin/iw is present (tg5040), it also reads AP, channel, rate,
+// resends and toggles power save; otherwise (h700) signal comes from /proc/net/wireless when available.
 // Weak below -72 dBm: from there a film streamed over Wi-Fi tends to stop to buffer.
 #include "kino.h"
 #include <stdio.h>
@@ -40,26 +41,61 @@ static int has_ip(void) {   // wlan0 has an IPv4 address (DHCP done)
   return ok;
 }
 
-static void read_once(void) {
-  FILE *f = popen("/usr/sbin/iw dev wlan0 link 2>/dev/null", "r");
-  if (!f) return;
-  char line[160], ap[20] = "", rate[16] = ""; int connected = 0, sig = 0, freq = 0;
+static int has_iw(void) {
+  static int ok = -1;
+  if (ok < 0) ok = access("/usr/sbin/iw", X_OK) == 0;
+  return ok;
+}
+
+static int operstate_up(void) {
+  FILE *f = fopen("/sys/class/net/wlan0/operstate", "r");
+  if (!f) return 0;
+  char s[32] = "";
+  int up = fgets(s, sizeof s, f) && !strncmp(s, "up", 2);
+  fclose(f);
+  return up;
+}
+
+static int proc_signal_dbm(void) {
+  FILE *f = fopen("/proc/net/wireless", "r");
+  if (!f) return 0;
+  char line[256]; int sig = 0;
   while (fgets(line, sizeof line, f)) {
-    if (!strncmp(line, "Connected to", 12)) { connected = 1; sscanf(line + 12, " %19s", ap); }
-    char *p = strstr(line, "signal:");
-    if (p) sig = atoi(p + 7);
-    if ((p = strstr(line, "freq:"))) freq = atoi(p + 5);
-    if ((p = strstr(line, "tx bitrate:"))) sscanf(p + 11, " %15s", rate);
+    char *p = strstr(line, "wlan0:");
+    if (!p) continue;
+    unsigned st = 0; double qual = 0, level = 0;
+    if (sscanf(p + 6, "%x %lf %lf", &st, &qual, &level) == 3 && level < 0 && level > -120) sig = (int)level;
+    break;
   }
-  pclose(f);
+  fclose(f);
+  return sig;
+}
+
+static void read_once(void) {
+  char line[160], ap[20] = "", rate[16] = ""; int connected = operstate_up(), sig = 0, freq = 0;
   long retries = -1, fails = -1;
-  if (connected && SDL_AtomicGet(&film) && (f = popen("/usr/sbin/iw dev wlan0 station dump 2>/dev/null", "r"))) {
-    while (fgets(line, sizeof line, f)) {
-      char *p;
-      if ((p = strstr(line, "tx retries:"))) retries = atol(p + 11);
-      if ((p = strstr(line, "tx failed:"))) fails = atol(p + 10);
+  if (connected && has_iw()) {
+    FILE *f = popen("/usr/sbin/iw dev wlan0 link 2>/dev/null", "r");
+    if (f) {
+      while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "Connected to", 12)) sscanf(line + 12, " %19s", ap);
+        char *p = strstr(line, "signal:");
+        if (p) sig = atoi(p + 7);
+        if ((p = strstr(line, "freq:"))) freq = atoi(p + 5);
+        if ((p = strstr(line, "tx bitrate:"))) sscanf(p + 11, " %15s", rate);
+      }
+      pclose(f);
     }
-    pclose(f);
+    if (SDL_AtomicGet(&film) && (f = popen("/usr/sbin/iw dev wlan0 station dump 2>/dev/null", "r"))) {
+      while (fgets(line, sizeof line, f)) {
+        char *p;
+        if ((p = strstr(line, "tx retries:"))) retries = atol(p + 11);
+        if ((p = strstr(line, "tx failed:"))) fails = atol(p + 10);
+      }
+      pclose(f);
+    }
+  } else if (connected) {
+    sig = proc_signal_dbm();
   }
   if (desc_lock) {
     SDL_LockMutex(desc_lock);
@@ -115,6 +151,7 @@ int wifi_drops(void) { return SDL_AtomicGet(&drops); }
 
 void wifi_power_save(int on) {
   SDL_AtomicSet(&film, !on);
+  if (!has_iw()) return;
   if (!on) {
     if (saved_ps >= 0) return;
     FILE *f = popen("/usr/sbin/iw dev wlan0 get power_save 2>/dev/null", "r");
@@ -135,7 +172,12 @@ void wifi_describe(char *out, size_t n) {
   SDL_LockMutex(desc_lock);
   const char *ap = strlen(d_ap) > 8 ? d_ap + strlen(d_ap) - 8 : d_ap;
   int counted = last_retries >= 0 && d_retries >= last_retries && last_fails >= 0 && d_fails >= last_fails;
-  if (!*d_ap) snprintf(out, n, "no Wi-Fi link");
+  if (!*d_ap) {
+    int st = wifi_state(), s = wifi_dbm();
+    if (st == WIFI_OFF) snprintf(out, n, "no Wi-Fi link");
+    else if (s) snprintf(out, n, "wlan0 up, %d dBm", s);
+    else snprintf(out, n, "wlan0 up");
+  }
   else if (!counted) snprintf(out, n, "node %s, %d MHz, %d dBm, link %s Mbit/s", ap, d_freq, wifi_dbm(), d_rate);   // the first of a film
   else snprintf(out, n, "node %s, %d MHz, %d dBm, link %s Mbit/s, %ld resends, %ld lost", ap, d_freq, wifi_dbm(), d_rate,
                 d_retries - last_retries, d_fails - last_fails);

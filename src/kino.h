@@ -3,13 +3,15 @@
 #include <SDL2/SDL.h>
 #include <stdint.h>
 
-#define KINO_VERSION "1.2.0"
+#define KINO_VERSION "1.3.0"
 #include "dot_tokens.h"
-// The device's screen (Brick 1024x768, Smart Pro 1280x720), from dot_screen_detect() at the start of main.
+// The device's screen (Brick/RG35XX/RG40XX 1024x768, Smart Pro 1280x720, RG34XX 1152x768, RG CubeXX 1024x1024),
+// from dot_screen_detect() at the start of main.
 #define W DOT_W
 #define H DOT_H
-#define DY (768 - H)        // how much shorter than the Brick's: 0 / 48
-#define DW (W - 1024)       // how much wider: 0 / 256
+#define DY (768 - H)                 // how much shorter than the Brick's: 0 / 48 / -256 (CubeXX)
+#define DY_SHORT (DY > 0 ? DY : 0)   // only when shorter than 768 (caps picture height on taller screens)
+#define DW (W - 1024)                // how much wider: 0 / 128 / 256
 #define THUMB_W 428
 #define THUMB_H 240
 #define POSTER_W 176   // Jellyfin poster grid (Dot: DOT_POSTER_W/H)

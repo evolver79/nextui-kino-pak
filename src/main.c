@@ -34,8 +34,8 @@ enum { O_ASPECT, O_BRIGHT, O_CONTRAST, O_DEINT, O_FILTER, O_ATRACK, O_APREFER, O
 static const char *TAB_NAMES[NTABS] = { "Picture", "Audio", "Subtitles", "Brick" };
 static const int TAB_FIRST[NTABS + 1] = { O_ASPECT, O_ATRACK, O_SUBS, O_HWDEC, NOPT };
 static int opt_tab(int o) { int t = 0; while (t + 1 < NTABS && o >= TAB_FIRST[t + 1]) t++; return t; }
-#define ROWS ((DOT_CONTENT_BOTTOM - 96 + 12) / (DOT_ROW_H + 12))   // list rows: Brick 5, Smart Pro 4
-#define ROWS_MAX 5                    // for arrays: ROWS is at most this
+#define ROWS ((DOT_CONTENT_BOTTOM - 96 + 12) / (DOT_ROW_H + 12))   // list rows: Brick/RG35XX/RG34XX 5, Smart Pro 4, CubeXX 7
+#define ROWS_MAX 8                    // for arrays: ROWS is at most this
 #define CW DOT_CONTENT_W              // a full-width card: 944 / 1200
 #define RIGHT (DOT_W - DOT_MARGIN)    // the content's right edge: 984 / 1240
 #define MAXDEPTH 32
@@ -130,19 +130,24 @@ static Uint32 next_poll;
 static int jf_play_from_start, jf_transcoded;
 static char jf_play_url[1400];
 static int shots_mode;
-// Poster grid (Jellyfin films and series): 2 rows of covers, 5 of 169 x 254 on the Brick, 7 of 153 x 230 on the Smart Pro
-// (grid_fit, at the start), with room under them for the next row's top to peek out as a list's does (Dot's dot_grid:
-// 40 px above the dock, fading out under it), and the row before peeking out under the header once scrolled; textures for the covers in view, by url.
-static int GCOLS = 5, GPW = POSTER_W, GPH = POSTER_H;
-#define GPAGE (GCOLS * 2)
+// Poster grid (Jellyfin films and series): 2 rows of covers (3 on the CubeXX's tall 1:1 screen), 5 x 2 on the Brick /
+// RG35XX / RG40XX, 6 x 2 on the RG34XX, 7 x 2 on the Smart Pro, 5 x 3 on the CubeXX (grid_fit, at the start), with room
+// under them for the next row's top to peek out as a list's does (Dot's dot_grid: 40 px above the dock, fading out
+// under it), and the row before peeking out under the header once scrolled; textures for the covers in view, by url.
+static int GCOLS = 5, GROWS = 2, GPW = POSTER_W, GPH = POSTER_H;
+#define GPAGE (GCOLS * GROWS)
 #define GPAGE_MAX 16
 static void grid_fit(void) {
-  GPH = (DOT_DOCK_Y + 12 - 40 - 96 - 2 * 16) / 2;   // 40 of the peek above the dock, the rest fading under it if (GPH > POSTER_H) GPH = POSTER_H;
+  int avail = DOT_DOCK_Y + 12 - 40 - 96;   // 40 of the peek above the dock, the rest fading under it
+  GROWS = 2;
+  while ((avail - GROWS * 16) / GROWS > POSTER_H) GROWS++;
+  GPH = (avail - GROWS * 16) / GROWS;
+  if (GPH > POSTER_H) GPH = POSTER_H;
   GPW = GPH * POSTER_W / POSTER_H; GCOLS = (CW + 16) / (GPW + 16);
   if ((CW + 16) - GCOLS * (GPW + 16) > GPW / 2) {   // a lot left over: one more column, the covers a little smaller
     GCOLS++; GPW = (CW + 16) / GCOLS - 16; GPH = GPW * POSTER_H / POSTER_W;
   }
-  if (GCOLS * 2 > GPAGE_MAX) GCOLS = GPAGE_MAX / 2;
+  if (GCOLS * GROWS > GPAGE_MAX) GCOLS = GPAGE_MAX / GROWS;
 }
 static int jf_grid;
 static int local_grid;   // an SD card folder of films (not episodes) shown as covers
@@ -301,7 +306,7 @@ static void want_media(void) {
   }
   const char *paths[ROWS_MAX]; static char buf[ROWS_MAX][1400];
   int n = 0;
-  for (int i = top; i < nitems && i < top + ROWS; i++)
+  for (int i = top; i < nitems && i < top + ROWS && n < ROWS_MAX; i++)
     if (!items[i].dir) { item_path(i, buf[n], sizeof buf[n]); paths[n] = buf[n]; n++; }
   char sel[1400] = "";
   if (cursor < nitems && !items[cursor].dir) item_path(cursor, sel, sizeof sel);
@@ -315,7 +320,7 @@ static void set_cursor(int c) {
   if (grid_mode()) {   // the grid scrolls a row at a time
     int row = cursor / GCOLS, toprow = top / GCOLS;
     if (row < toprow) toprow = row;
-    if (row > toprow + 1) toprow = row - 1;
+    if (row > toprow + GROWS - 1) toprow = row - (GROWS - 1);
     top = toprow * GCOLS;
   } else {
     if (cursor < top) top = cursor;
@@ -696,7 +701,7 @@ static void start_next(void) {   // Up next: play it (A, or the countdown ran ou
 // On a shorter screen it keeps the card's width and is that much less high (the Smart Pro: 360 x 154, the middle of the
 // picture), and what is under it moves up as much.
 #define CARD_PIC_W 360
-#define CARD_PIC_H (CARD_PIC_W * THUMB_H / THUMB_W - DY)
+#define CARD_PIC_H (CARD_PIC_W * THUMB_H / THUMB_W - DY_SHORT)
 static void draw_thumb_area(int x, int y, const char *path, int is_dir) {
   int w = THUMB_W, h = THUMB_H;
   const uint8_t *rgb; Uint32 acc;
@@ -745,8 +750,8 @@ static void draw_detail_jf(void) {
   if (jf_loading || !nitems) {
     int all_seen = !jf_loading && jf_grid && settings.sort == SORT_UNWATCHED;
     draw_thumb_area(70, 126, "", 1);
-    dot_text(dot, DOT_TITLE, jf_loading ? "Loading…" : all_seen ? "All seen" : "Nothing here", 70, 366 - DY, DOT_TEXT, DOT_LEFT, 360);
-    if (all_seen) dot_text(dot, DOT_BODY_S, "Press SELECT to show everything.", 70, 420 - DY, DOT_LABEL, DOT_LEFT, 360);
+    dot_text(dot, DOT_TITLE, jf_loading ? "Loading…" : all_seen ? "All seen" : "Nothing here", 70, 366 - DY_SHORT, DOT_TEXT, DOT_LEFT, 360);
+    if (all_seen) dot_text(dot, DOT_BODY_S, "Press SELECT to show everything.", 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
     return;
   }
   JfItem *it = &jitems[cursor];
@@ -754,10 +759,10 @@ static void draw_detail_jf(void) {
   if (strcmp(it->type, "Special")) jf_image_url(it, THUMB_W, THUMB_H, url, sizeof url); else url[0] = 0;
   draw_thumb_area(70, 126, url, url[0] == 0);
   int ep_of_series = !strcmp(it->type, "Episode") && it->series[0];   // episodes: the series is the title
-  dot_text_scroll(dot, DOT_TITLE, ep_of_series ? it->series : it->name, 70, 366 - DY, DOT_TEXT, 360);   // too long: it scrolls
+  dot_text_scroll(dot, DOT_TITLE, ep_of_series ? it->series : it->name, 70, 366 - DY_SHORT, DOT_TEXT, 360);   // too long: it scrolls
   jf_label(it, buf, sizeof buf);
   if (ep_of_series) { size_t l = strlen(buf); snprintf(buf + l, sizeof buf - l, " · %s", it->name); }
-  dot_text(dot, DOT_LABEL_T, buf, 70, 420 - DY, DOT_LABEL, DOT_LEFT, 360);
+  dot_text(dot, DOT_LABEL_T, buf, 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
   if (it->folder) return;
   Uint32 acc = !strcmp(thumb_for, url) ? thumb_accent : DOT_ACCENT_KINO;
   if (it->pos > 0 && !it->played) {
@@ -778,9 +783,9 @@ static void draw_detail(void) {
   if (!nitems) {
     int all_seen = local_grid && settings.sort == SORT_UNWATCHED;
     draw_thumb_area(70, 126, "", 1);
-    dot_text(dot, DOT_TITLE, all_seen ? "All seen" : "No videos here", 70, 366 - DY, DOT_TEXT, DOT_LEFT, 360);
+    dot_text(dot, DOT_TITLE, all_seen ? "All seen" : "No videos here", 70, 366 - DY_SHORT, DOT_TEXT, DOT_LEFT, 360);
     dot_text(dot, DOT_BODY_S, all_seen ? "Press SELECT to show everything." : "Put films and series in the Videos folder on the SD card.",
-             70, 424 - DY, DOT_LABEL, DOT_LEFT, 360);
+             70, 424 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
     return;
   }
   Item *it = &items[cursor];
@@ -788,25 +793,25 @@ static void draw_detail(void) {
   item_path(cursor, path, sizeof path);
   title_of(it->name, title, sizeof title);
   draw_thumb_area(70, 126, path, it->dir);
-  dot_text_scroll(dot, DOT_TITLE, it->dir ? it->name : title, 70, 366 - DY, DOT_TEXT, 360);   // too long: it scrolls
+  dot_text_scroll(dot, DOT_TITLE, it->dir ? it->name : title, 70, 366 - DY_SHORT, DOT_TEXT, 360);   // too long: it scrolls
   if (it->virt && jf_offline()) {
-    dot_text(dot, DOT_LABEL_T, "Server · no Wi-Fi", 70, 420 - DY, DOT_LABEL, DOT_LEFT, 360);
-    dot_text(dot, DOT_BODY_S, "Jellyfin needs Wi-Fi. Turn it on in the device settings.", 70, 462 - DY, DOT_LABEL, DOT_LEFT, 360);
+    dot_text(dot, DOT_LABEL_T, "Server · no Wi-Fi", 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
+    dot_text(dot, DOT_BODY_S, "Jellyfin needs Wi-Fi. Turn it on in the device settings.", 70, 462 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
     return;
   }
   if (it->virt) {
-    dot_text(dot, DOT_LABEL_T, jf_logged_in() ? "Server · logged in" : "Server · not connected", 70, 420 - DY, DOT_LABEL, DOT_LEFT, 360);
-    if (jf_logged_in()) dot_text(dot, DOT_BODY_S, jf_user_name(), 70, 462 - DY, DOT_TEXT, DOT_LEFT, 360);
-    else dot_text(dot, DOT_BODY_S, "Press A to connect with Quick Connect.", 70, 462 - DY, DOT_LABEL, DOT_LEFT, 360);
+    dot_text(dot, DOT_LABEL_T, jf_logged_in() ? "Server · logged in" : "Server · not connected", 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
+    if (jf_logged_in()) dot_text(dot, DOT_BODY_S, jf_user_name(), 70, 462 - DY_SHORT, DOT_TEXT, DOT_LEFT, 360);
+    else dot_text(dot, DOT_BODY_S, "Press A to connect with Quick Connect.", 70, 462 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
     return;
   }
   if (it->dir) {
     snprintf(buf, sizeof buf, folder_count == 1 ? "Folder · 1 item" : "Folder · %d items", folder_count);
-    dot_text(dot, DOT_LABEL_T, buf, 70, 420 - DY, DOT_LABEL, DOT_LEFT, 360);
+    dot_text(dot, DOT_LABEL_T, buf, 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
     return;
   }
   MediaInfo mi; int known = media_info(path, &mi);
-  if (known) { media_label(&mi, buf, sizeof buf); dot_text(dot, DOT_LABEL_T, buf, 70, 420 - DY, DOT_LABEL, DOT_LEFT, 360); }
+  if (known) { media_label(&mi, buf, sizeof buf); dot_text(dot, DOT_LABEL_T, buf, 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360); }
   double pos = 0, dur = known ? mi.duration : 0;
   int st = store_resume(path, &pos, NULL);
   Uint32 acc = !strcmp(thumb_for, path) ? thumb_accent : DOT_ACCENT_KINO;
@@ -893,7 +898,7 @@ static void draw_grid(void) {   // 5 x 2 covers; the focused one's name in the h
   static DotGrid dg;
   unsigned key = (unsigned)jf_mode * 7u + (unsigned)jf_depth * 131u + (unsigned)nitems * 17u + (unsigned)settings.sort;
   for (const char *c = jf_mode ? jstack[jf_depth].name : cwd; *c; c++) key = key * 33u + (unsigned char)*c;
-  dot_grid(dot, &dg, (int)key, nitems, GCOLS, 2, top, cursor, 40, 96, GPW, GPH, 16, DOT_PEEK_BELOW | DOT_PEEK_ABOVE, grid_cell, NULL);
+  dot_grid(dot, &dg, (int)key, nitems, GCOLS, GROWS, top, cursor, 40, 96, GPW, GPH, 16, DOT_PEEK_BELOW | DOT_PEEK_ABOVE, grid_cell, NULL);
   dot_text_scroll(dot, DOT_TITLE, name, 40, 22, DOT_ON_GROUND, CW - lw - 40);   // over the row before, peeking out
   dot_text(dot, DOT_LABEL_T, label, RIGHT, 30, DOT_ON_GROUND, DOT_RIGHT, 0);
   DotHint h[4]; int n = 0;
@@ -1115,22 +1120,33 @@ static void draw_video(void) {
   SDL_Rect s, d;
   SDL_Texture *t = player_texture(&s, &d);
   if (t) { SDL_RenderCopy(ren, t, &s, &d); video_dst = d; }
-  if (t && settings.filter == FILTER_CRT) {   // scanlines every third row and a soft vignette, made once
+  if (t && settings.filter == FILTER_CRT) {   // scanlines at physical resolution (no moiré when scaled) and a soft vignette, made once
     if (!crt_tex) {
-      Uint32 *px = malloc((size_t)W * H * 4);
+      int ow = W, oh = H;
+      SDL_GetRendererOutputSize(ren, &ow, &oh);
+      if (ow <= 0 || oh <= 0) { ow = W; oh = H; }
+      int step = oh <= 540 ? 2 : 3, line_a = step == 2 ? 90 : 110;
+      Uint32 *px = malloc((size_t)ow * oh * 4);
       if (!px) return;
-      for (int y = 0; y < H; y++)
-        for (int x = 0; x < W; x++) {
-          float dx = (x - W / 2.f) / (W / 2.f), dy = (y - H / 2.f) / (H / 2.f), v = (dx * dx + dy * dy) * .5f;
-          int a = (int)(v * v * 255 * .55f) + (y % 3 == 2 ? 110 : 0);
-          px[y * W + x] = (Uint32)(a > 255 ? 255 : a) << 24;
+      for (int y = 0; y < oh; y++)
+        for (int x = 0; x < ow; x++) {
+          float dx = (x - ow / 2.f) / (ow / 2.f), dy = (y - oh / 2.f) / (oh / 2.f), v = (dx * dx + dy * dy) * .5f;
+          int a = (int)(v * v * 255 * .55f) + (y % step == step - 1 ? line_a : 0);
+          px[y * ow + x] = (Uint32)(a > 255 ? 255 : a) << 24;
         }
-      crt_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, W, H);
-      SDL_UpdateTexture(crt_tex, NULL, px, W * 4); free(px);
+      crt_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, ow, oh);
+      SDL_UpdateTexture(crt_tex, NULL, px, ow * 4); free(px);
       SDL_SetTextureBlendMode(crt_tex, SDL_BLENDMODE_BLEND);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+      SDL_SetTextureScaleMode(crt_tex, SDL_ScaleModeNearest);
+#endif
     }
     SDL_Rect c = d;
-    if (SDL_IntersectRect(&d, &(SDL_Rect){ 0, 0, W, H }, &c)) SDL_RenderCopy(ren, crt_tex, &c, &c);
+    if (SDL_IntersectRect(&d, &(SDL_Rect){ 0, 0, W, H }, &c)) {
+      SDL_RenderSetClipRect(ren, &c);
+      SDL_RenderCopy(ren, crt_tex, NULL, NULL);
+      SDL_RenderSetClipRect(ren, NULL);
+    }
   }
 }
 
@@ -1547,7 +1563,7 @@ static void draw(void) {
     // the band covers the bottom third: subtitles go above it, about 35 px clear of it (64 % of a 16:9 picture on the
     // Brick; on the Smart Pro's taller picture, worked out from where it is), following it as it slides
     int above = 64;
-    if (DY && video_dst.h > 0) { above = (BAND_Y - 35 - video_dst.y) * 100 / video_dst.h; above = above < 10 ? 10 : above > 100 ? 100 : above; }
+    if ((DY || DW) && video_dst.h > 0) { above = (BAND_Y - 35 - video_dst.y) * 100 / video_dst.h; above = above < 10 ? 10 : above > 100 ? 100 : above; }
     player_sub_above(100 - (int)lroundf((100 - above) * e));
     band_top = H;
     if (e > 0) draw_overlay(e);
@@ -1966,9 +1982,13 @@ int main(int argc, char **argv) {
   snprintf(cwd, sizeof cwd, "%s", home);
   depth = strcmp(home, root) ? 1 : 0;   // in Videos, one level under the card (B goes up to it)
 
+  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
-  dot_screen_detect(); grid_fit();   // Brick 1024x768 or Smart Pro 1280x720
-  if (W != 1024) TAB_NAMES[3] = "Device";
+  dot_screen_detect(); grid_fit();   // Brick/RG35XX/RG40XX 1024x768, Smart Pro 1280x720, RG34XX 1152x768, CubeXX 1024x1024
+  const char *plat = getenv("PLATFORM");
+  SDL_DisplayMode dm;
+  int phys_brick = SDL_GetCurrentDisplayMode(0, &dm) == 0 && ((dm.w == 1024 && dm.h == 768) || (dm.w == 768 && dm.h == 1024));
+  if (W != 1024 || H != 768 || (plat && strcmp(plat, "tg5040")) || (!shots_dir && !phys_brick)) TAB_NAMES[3] = "Device";
   SDL_Window *win = SDL_CreateWindow("Kino", 0, 0, W, H, shots_dir ? 0 : SDL_WINDOW_FULLSCREEN);
   ren = SDL_CreateRenderer(win, -1, shots_dir ? SDL_RENDERER_SOFTWARE : SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
   if (!ren) ren = SDL_CreateRenderer(win, -1, 0);

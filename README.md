@@ -1,6 +1,6 @@
 # Kino – video player for NextUI
 
-Plays films and series on the TrimUI Brick and the TrimUI Smart Pro (both `tg5040`), from the SD card's `Videos` folder or from a
+Plays films and series on the TrimUI Brick, TrimUI Smart Pro (`tg5040`) and Anbernic RGxx H700 handhelds (`h700`), from the SD card's `Videos` folder or from a
 [Jellyfin](https://jellyfin.org) server on the home network. Drawn with [Dot](https://github.com/evolver79/nextui-dotui),
 the shared look of Kino, Musicdisk and Tuner.
 
@@ -22,7 +22,7 @@ from the Greek *kínēma*, movement, by way of the cinematograph.
 
 Screens rendered headless from the app with test clips (`build/shots.sh`).
 
-Tested on the Brick and the Smart Pro; each gets the layout for its own screen, and on the Smart Pro 16:9 films fill
+Tested on the Brick, the Smart Pro and the Anbernic RG35XX H; each device gets the layout for its own screen (including 640×480, 720×480 and 720×720 on H700), and on the Smart Pro 16:9 films fill
 the screen. On the Smart Pro:
 
 <p>
@@ -47,7 +47,7 @@ the screen. On the Smart Pro:
   directly when the Brick can, otherwise the server converts it. Progress is reported back to the server.
 - **Up next:** when an episode ends, the next one plays after a 10-second countdown: the next file in the folder
   on the SD card, or the series' next episode on Jellyfin. A plays it now, B stays in the list. Options > Brick
-  (Device on the Smart Pro) > Play next episode turns it off.
+  (Device on the Smart Pro and H700) > Play next episode turns it off.
 - **Skip intro and credits:** on Jellyfin, where the server has marked a film's intro, recap, preview or end credits
   (Jellyfin's media segments), a button shows at the bottom right while they play and X skips them. An episode's end
   credits go straight to Up next.
@@ -85,23 +85,23 @@ A plays the episode now and B stays in the list.
 
 ## Install
 
-Copy `Kino.pak` into `Tools/tg5040/` on the SD card and put videos in `Videos/`. Settings, resume positions and the
-picture cache are kept in NextUI's user data folder (`.userdata/tg5040/Kino`). Kino starts in `Videos`; B there goes
+Copy `Kino.pak` into `Tools/tg5040/` (TrimUI) or `Tools/h700/` (Anbernic H700) on the SD card and put videos in `Videos/`. Settings, resume positions and the
+picture cache are kept in NextUI's user data folder (`.userdata/<platform>/Kino`, where `<platform>` is `tg5040` or `h700`). Kino starts in `Videos`; B there goes
 up to the SD card, where every folder shows (B at the SD card quits).
 
 ## Problems?
 
-Open an [issue](https://github.com/evolver79/nextui-kino-pak/issues) and attach Kino's log: `.userdata/tg5040/logs/Kino.txt`
+Open an [issue](https://github.com/evolver79/nextui-kino-pak/issues) and attach Kino's log: `.userdata/<platform>/logs/Kino.txt`
 on the SD card (the run before is kept as `Kino.prev.txt`, so starting Kino again after a problem doesn't lose it).
 It notes what Kino did with the network and the player; Jellyfin keys are cut out of it.
 
 ## Build
 
-Needs Docker (an ARM64 Debian bullseye container). `git clone --recursive` (Dot is a submodule in `ui/dot`), then:
+Needs Docker (an x86_64 Debian bullseye container cross-compiling to arm64). `git clone --recursive` (Dot is a submodule in `ui/dot`), then:
 
 ```sh
 build/build.sh    # fetches the library sources, builds FFmpeg, libass and libmpv once (several minutes), then build/out/kino
-build/shots.sh    # renders the screens headless to build/out/shots/*.png (DOT_SCREEN=1280x720: the Smart Pro's)
+build/shots.sh    # renders the screens headless to build/out/shots/*.png (DOT_SCREEN=1280x720, 720x480 or 720x720)
 ```
 
 Copy `build/out/kino` and `ui/dot/fonts/` into `Kino.pak/`. (`deploy.sh` does that and copies the pak to the Brick

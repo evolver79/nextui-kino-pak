@@ -63,8 +63,10 @@ void jf_logout(void) { token[0] = user_id[0] = 0; save(); }
 static char *http(const char *method, const char *path, const char *body, int *err) {
   char url[1400], hdr[600], *hex = NULL;
   snprintf(url, sizeof url, "%s%s", server, path);
-  snprintf(hdr, sizeof hdr, "Authorization: MediaBrowser Client=\"Kino\", Device=\"TrimUI Brick\", DeviceId=\"%s\", "
-           "Version=\"0.1\"%s%s%s\r\nAccept: application/json\r\n", device_id, token[0] ? ", Token=\"" : "", token, token[0] ? "\"" : "");
+  const char *plat = getenv("PLATFORM");
+  const char *dev = plat && !strcmp(plat, "h700") ? "Anbernic H700" : W == 1280 ? "TrimUI Smart Pro" : "TrimUI Brick";
+  snprintf(hdr, sizeof hdr, "Authorization: MediaBrowser Client=\"Kino\", Device=\"%s\", DeviceId=\"%s\", "
+           "Version=\"%s\"%s%s%s\r\nAccept: application/json\r\n", dev, device_id, KINO_VERSION, token[0] ? ", Token=\"" : "", token, token[0] ? "\"" : "");
   AVDictionary *o = NULL;
   av_dict_set(&o, "headers", hdr, 0);
   av_dict_set(&o, "timeout", "8000000", 0);   // µs
