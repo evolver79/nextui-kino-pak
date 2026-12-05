@@ -8,6 +8,8 @@
 #include <libavutil/error.h>
 #include <SDL2/SDL.h>
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,19 @@ typedef struct { char url[700], title[96], lang[16]; } Sub;
 static Sub subs[12];
 static int nsubs;
 static char server[256], user_id[64], user_name[128], token[128], device_id[40], qc_secret[160], path_cfg[1100];
+
+// The server in jellyfin.txt: from the last login, or written there by hand when discovery can't find it
+// ("server=192.168.1.20" is enough: http:// and Jellyfin's port 8096 are added when no scheme is given).
+const char *jf_saved_server(void) { return server; }
+
+static void server_set(const char *s) {
+  while (*s == ' ' || *s == '\t') s++;
+  const char *sep = strstr(s, "://");
+  const char *host = sep ? sep + 3 : s;
+  snprintf(server, sizeof server, "%s%s%s", sep ? "" : "http://", s, sep || strchr(host, ':') || strchr(host, '/') ? "" : ":8096");
+  size_t l = strlen(server);
+  while (l && (server[l - 1] == '/' || server[l - 1] == ' ' || server[l - 1] == '\r')) server[--l] = 0;
+}
 
 static void save(void) {
   FILE *f = fopen(path_cfg, "w"); if (!f) return;
@@ -36,7 +51,7 @@ int jf_load(const char *user_dir) {
     line[strcspn(line, "\n")] = 0;
     char *v = strchr(line, '='); if (!v) continue;
     *v++ = 0;
-    if (!strcmp(line, "server")) snprintf(server, sizeof server, "%s", v);
+    if (!strcmp(line, "server")) { if (*v) server_set(v); }
     else if (!strcmp(line, "user_id")) snprintf(user_id, sizeof user_id, "%s", v);
     else if (!strcmp(line, "user_name")) snprintf(user_name, sizeof user_name, "%s", v);
     else if (!strcmp(line, "token")) snprintf(token, sizeof token, "%s", v);
@@ -117,24 +132,36 @@ int jf_discover(char *out, size_t n) {
   setsockopt(s, SOL_SOCKET, SO_BROADCAST, &on, sizeof on);
   struct timeval tv = { 1, 500000 };
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(7359), .sin_addr.s_addr = htonl(INADDR_BROADCAST) };
   const char *q = "who is JellyfinServer?";
-  sendto(s, q, strlen(q), 0, (struct sockaddr *)&a, sizeof a);
-  char buf[2048];
-  ssize_t got = recv(s, buf, sizeof buf - 1, 0);
-  if (got > 0) {
-    buf[got] = 0;
-    cJSON *j = cJSON_Parse(buf);
-    if (j && *jstr(j, "Address")) { snprintf(out, n, "%s", jstr(j, "Address")); found = 1; }
-    cJSON_Delete(j);
+  // 255.255.255.255 can leave by the wrong interface (or none) on some setups: ask each network's own broadcast too
+  for (int round = 0; round < 2 && !found; round++) {
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(7359), .sin_addr.s_addr = htonl(INADDR_BROADCAST) };
+    sendto(s, q, strlen(q), 0, (struct sockaddr *)&a, sizeof a);
+    struct ifaddrs *ifs = NULL;
+    if (getifaddrs(&ifs) == 0) {
+      for (struct ifaddrs *i = ifs; i; i = i->ifa_next)
+        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_BROADCAST)
+            && !(i->ifa_flags & IFF_LOOPBACK) && i->ifa_broadaddr) {
+          a.sin_addr = ((struct sockaddr_in *)i->ifa_broadaddr)->sin_addr;
+          sendto(s, q, strlen(q), 0, (struct sockaddr *)&a, sizeof a);
+        }
+      freeifaddrs(ifs);
+    }
+    char buf[2048];
+    ssize_t got = recv(s, buf, sizeof buf - 1, 0);
+    if (got > 0) {
+      buf[got] = 0;
+      cJSON *j = cJSON_Parse(buf);
+      if (j && *jstr(j, "Address")) { snprintf(out, n, "%s", jstr(j, "Address")); found = 1; }
+      cJSON_Delete(j);
+    }
   }
   close(s);
   return found;
 }
 
 int jf_qc_start(const char *srv, char *code, size_t n) {
-  snprintf(server, sizeof server, "%s", srv);
-  size_t l = strlen(server); if (l && server[l - 1] == '/') server[l - 1] = 0;
+  if (srv != server) server_set(srv);
   token[0] = 0;
   cJSON *j = http_json("POST", "/QuickConnect/Initiate", NULL, NULL);
   if (!j) j = http_json("GET", "/QuickConnect/Initiate", NULL, NULL);   // servers before 10.9

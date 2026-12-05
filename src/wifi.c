@@ -41,6 +41,18 @@ static int has_ip(void) {   // wlan0 has an IPv4 address (DHCP done)
   return ok;
 }
 
+int wifi_ip(unsigned char ip[4]) {   // wlan0's IPv4 address
+  int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return 0;
+  struct ifreq ifr; memset(&ifr, 0, sizeof ifr);
+  snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "wlan0");
+  ifr.ifr_addr.sa_family = AF_INET;
+  int ok = ioctl(fd, SIOCGIFADDR, &ifr) == 0;
+  close(fd);
+  if (ok) memcpy(ip, &((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr, 4);
+  return ok;
+}
+
 static int has_iw(void) {
   static int ok = -1;
   if (ok < 0) ok = access("/usr/sbin/iw", X_OK) == 0;

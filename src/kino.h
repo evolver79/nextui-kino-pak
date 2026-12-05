@@ -83,6 +83,7 @@ int wifi_state(void);                      // WIFI_*
 int wifi_dbm(void);                        // last signal, 0 when not connected
 int wifi_drops(void);                      // how often the link has dropped since start (roaming, lost router)
 void wifi_describe(char *out, size_t n);   // the link for the log: node, channel, signal, rate, resends since last time
+int wifi_ip(unsigned char ip[4]);          // wlan0's IPv4 address; 0 when it has none
 void wifi_power_save(int on);              // off while a Jellyfin film plays: a sleeping radio misses the router's beacons
 
 // --- player.c: libmpv ---------------------------------------------------------------------------------------------

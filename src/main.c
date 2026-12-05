@@ -127,6 +127,26 @@ static int job_kind, job_result, job_n;
 static JfItem *job_items;
 static char job_id[40], job_type[32], jf_code[16], jf_server[256], connect_msg[160];
 static Uint32 next_poll;
+// Typing the server's address when discovery finds nothing: 12 digits of IPv4 (three a part) and 5 of the port,
+// changed with UP/DOWN and walked with LEFT/RIGHT. A name or an https:// address goes in jellyfin.txt by hand.
+#define ADDR_N 17
+static int addr_edit, addr_cur, connect_manual;
+static char addr_d[ADDR_N + 1], connect_sub[160];
+static void addr_fill(void) {   // the saved server's address, else this device's own (usually only the last part differs)
+  int a, b, c, d, p = 8096; unsigned char ip[4];
+  if (!(sscanf(jf_saved_server(), "http://%d.%d.%d.%d:%d", &a, &b, &c, &d, &p) >= 4 && a >= 0 && a < 256 && b >= 0 && b < 256
+        && c >= 0 && c < 256 && d >= 0 && d < 256 && p > 0 && p < 65536)) {
+    p = 8096;
+    if (wifi_ip(ip)) { a = ip[0]; b = ip[1]; c = ip[2]; d = ip[3]; } else { a = 192; b = 168; c = 1; d = 2; }
+  }
+  snprintf(addr_d, sizeof addr_d, "%03d%03d%03d%03d%05d", a, b, c, d, p);
+  addr_cur = 9;   // the last part
+}
+static int addr_part(int i) {   // 0-3 the address, 4 the port
+  int v = 0;
+  for (int k = i < 4 ? 3 * i : 12; k < (i < 4 ? 3 * i + 3 : ADDR_N); k++) v = v * 10 + addr_d[k] - '0';
+  return v;
+}
 static int jf_play_from_start, jf_transcoded;
 static char jf_play_url[1400];
 static int shots_mode;
@@ -398,7 +418,12 @@ static char next_pic[1100];        // its picture: the file's path, or the serve
 static int job_run(void *u) {
   (void)u;
   switch (job_kind) {
-    case J_CONNECT:
+    case J_CONNECT:   // the saved server first (the last login's, or one written in jellyfin.txt), then ask the LAN
+      if (connect_manual) { job_result = jf_qc_start(jf_server, jf_code, sizeof jf_code) ? 1 : -3; break; }   // typed in
+      if (*jf_saved_server()) {
+        snprintf(jf_server, sizeof jf_server, "%s", jf_saved_server());
+        if (jf_qc_start(jf_server, jf_code, sizeof jf_code)) { job_result = 1; break; }
+      }
       if (!jf_discover(jf_server, sizeof jf_server)) job_result = -2;
       else job_result = jf_qc_start(jf_server, jf_code, sizeof jf_code) ? 1 : -1;
       break;
@@ -481,7 +506,7 @@ static int jf_offline(void) { return wifi_state() == WIFI_OFF; }
 static void jf_enter(void) {   // from the SD card root
   if (jf_offline()) { show_toast("No Wi-Fi: turn it on to use Jellyfin"); return; }
   if (!jf_logged_in()) {
-    screen = SCR_CONNECT; jf_code[0] = 0;
+    screen = SCR_CONNECT; jf_code[0] = 0; addr_edit = connect_manual = 0;
     snprintf(connect_msg, sizeof connect_msg, "Looking for Jellyfin on the network…");
     start_job(J_CONNECT);
     return;
@@ -490,6 +515,15 @@ static void jf_enter(void) {   // from the SD card root
   free(items); items = NULL; nitems = 0;
   jf_open("", "", "Jellyfin");
   if (wifi_state() == WIFI_WEAK) show_toast("Weak Wi-Fi: films may stop to buffer");
+}
+
+// X on the Jellyfin row: type the server's address without asking the network first (or another server's).
+static void jf_address(void) {
+  if (jf_offline()) { show_toast("No Wi-Fi: turn it on to use Jellyfin"); return; }
+  screen = SCR_CONNECT; jf_code[0] = 0; connect_manual = 0;
+  addr_fill(); addr_edit = 1;
+  snprintf(connect_msg, sizeof connect_msg, "Jellyfin server");
+  snprintf(connect_sub, sizeof connect_sub, "Its IP address and port:");
 }
 
 static void jf_leave_level(void) {
@@ -511,9 +545,16 @@ static void stream_lost(const char *how);
 static void job_finished(void) {
   SDL_WaitThread(job_th, NULL); job_th = NULL;
   if (job_kind == J_CONNECT) {
-    if (job_result == 1) { snprintf(connect_msg, sizeof connect_msg, "%s", jf_server); next_poll = SDL_GetTicks() + 2000; }
-    else snprintf(connect_msg, sizeof connect_msg, job_result == -2 ? "No Jellyfin server answered on this network."
-                                                                    : "The server didn't start Quick Connect. Is it turned on?");
+    if (job_result == 1) { addr_edit = 0; snprintf(connect_msg, sizeof connect_msg, "%s", jf_server); next_poll = SDL_GetTicks() + 2000; }
+    else if (job_result == -2) {   // nobody answered the LAN: ask for the address
+      addr_fill(); addr_edit = 1;
+      snprintf(connect_msg, sizeof connect_msg, "No Jellyfin server answered.");
+      snprintf(connect_sub, sizeof connect_sub, "Type its address instead:");
+    } else if (job_result == -3) {   // the typed address didn't answer: change it and try again
+      snprintf(connect_msg, sizeof connect_msg, "Nothing answered there.");
+      snprintf(connect_sub, sizeof connect_sub, "Check the address, and that Jellyfin is running:");
+    } else snprintf(connect_msg, sizeof connect_msg, "The server didn't start Quick Connect. Is it turned on?");
+    connect_manual = 0;
   } else if (job_kind == J_POLL) {
     if (job_result == 1) { if (screen == SCR_CONNECT) { screen = SCR_BROWSE; jf_enter(); } }
     else if (job_result < 0) { jf_code[0] = 0; snprintf(connect_msg, sizeof connect_msg, "The code ran out. Press A for a new one."); }
@@ -1101,6 +1142,10 @@ static void draw_browse(void) {
     return;
   }
   if (nitems && items[cursor].virt && jf_offline()) ;   // greyed out: nothing to open
+  else if (nitems && items[cursor].virt) {
+    h[n++] = (DotHint){ "A", "Open" };
+    h[n++] = (DotHint){ "X", jf_logged_in() ? "Change server" : "Add server" };
+  }
   else if (nitems && items[cursor].dir) h[n++] = (DotHint){ "A", "Open" };
   else if (nitems) {
     char path[1400]; item_path(cursor, path, sizeof path);
@@ -1442,9 +1487,31 @@ static void draw_connect(void) {   // Quick Connect: the code in dots, approved 
     dot_text(dot, DOT_LABEL_T, connect_msg, 70, y + 322, DOT_LABEL, DOT_LEFT, CW - 60);
   } else {
     dot_text(dot, DOT_TITLE, connect_msg, 70, y + 30, DOT_TEXT, DOT_LEFT, CW - 60);
+    if (addr_edit) {   // the address in dots, a cell a digit; the one being changed on paper, a part's leading zeros dim
+      dot_text(dot, DOT_BODY_S, connect_sub, 70, y + 92, DOT_LABEL, DOT_LEFT, CW - 60);
+      int cw = dot_text_w(dot, DOT_DISPLAY_M, "0") + 8, sep = cw * 3 / 5, lh = dot_line_h(dot, DOT_DISPLAY_M);
+      int x = 70, ty = y + 160;
+      for (int i = 0; i < ADDR_N; i++) {
+        if (i == 3 || i == 6 || i == 9 || i == 12) {
+          dot_text(dot, DOT_DISPLAY_M, i == 12 ? ":" : ".", x + sep / 2, ty, DOT_LABEL, DOT_CENTER, 0);
+          x += sep;
+        }
+        int ps = i < 12 ? i / 3 * 3 : 12, pe = i < 12 ? ps + 3 : ADDR_N, lead = i < pe - 1;
+        for (int k = ps; k <= i && lead; k++) if (addr_d[k] != '0') lead = 0;
+        int focus = i == addr_cur && !job_th;
+        if (focus) dot_rect(dot, x, ty - 4, cw, lh + 8, 12, DOT_PAPER, 255);
+        char ch[2] = { addr_d[i], 0 };
+        dot_text(dot, DOT_DISPLAY_M, ch, x + cw / 2, ty, focus ? DOT_INK : lead ? DOT_DIM : DOT_TEXT, DOT_CENTER, 0);
+        x += cw;
+      }
+      dot_text(dot, DOT_BODY_S, job_th ? "Trying it…" : "Up and down change a digit, left and right move.", 70, y + 268,
+               DOT_LABEL, DOT_LEFT, CW - 60);
+      dot_text(dot, DOT_BODY_S, "A name or an https:// address can go in Kino/jellyfin.txt.", 70, y + 306, DOT_DIM, DOT_LEFT, CW - 60);
+    }
   }
-  DotHint h[2]; int n = 0;
-  if (!jf_code[0] && !job_th) h[n++] = (DotHint){ "A", "Try again" };
+  DotHint h[3]; int n = 0;
+  if (addr_edit && !job_th) { h[n++] = (DotHint){ "A", "Connect" }; h[n++] = (DotHint){ "Y", "Search again" }; }
+  else if (!jf_code[0] && !job_th) h[n++] = (DotHint){ "A", "Try again" };
   h[n++] = (DotHint){ "B", "Back" };
   dot_dock(dot, h, n);
 }
@@ -1653,8 +1720,31 @@ static void on_button(int b) {
     running = 0; return;
   }
   if (screen == SCR_CONNECT) {
-    if (b == BTN_B) screen = SCR_BROWSE;
-    else if (b == BTN_A && !jf_code[0] && !job_th) jf_enter();
+    if (b == BTN_B) { screen = SCR_BROWSE; return; }
+    if (job_th) return;
+    if (addr_edit) {
+      switch (b) {
+        case BTN_LEFT: if (addr_cur > 0) addr_cur--; break;
+        case BTN_RIGHT: if (addr_cur < ADDR_N - 1) addr_cur++; break;
+        case BTN_UP: case BTN_DOWN: addr_d[addr_cur] = '0' + (addr_d[addr_cur] - '0' + (b == BTN_UP ? 1 : 9)) % 10; break;
+        case BTN_Y: jf_enter(); break;   // ask the network again
+        case BTN_A: {
+          int bad = addr_part(4) < 1;
+          for (int i = 0; i < 4; i++) if (addr_part(i) > 255) bad = 1;
+          if (bad) {
+            snprintf(connect_msg, sizeof connect_msg, "That isn't an address.");
+            snprintf(connect_sub, sizeof connect_sub, "Each part goes up to 255, and the port can't be 0:");
+            break;
+          }
+          snprintf(jf_server, sizeof jf_server, "http://%d.%d.%d.%d:%d", addr_part(0), addr_part(1), addr_part(2), addr_part(3), addr_part(4));
+          snprintf(connect_msg, sizeof connect_msg, "%s", jf_server + 7);
+          connect_manual = 1; start_job(J_CONNECT);
+          break;
+        }
+      }
+      return;
+    }
+    if (b == BTN_A && !jf_code[0]) jf_enter();
     return;
   }
   if (screen == SCR_NEXT) {   // the card goes out first (the main loop then plays it, or not)
@@ -1774,7 +1864,10 @@ static void on_button(int b) {
         } else play(cursor, 0);
       } else if (nitems) { if (items[cursor].dir) enter_dir(); else play(cursor, 0); }
       break;
-    case BTN_X: if (nitems && !items[cursor].dir && !(jf_mode && jf_loading)) play(cursor, 1); break;
+    case BTN_X:
+      if (!jf_mode && nitems && items[cursor].virt) jf_address();
+      else if (nitems && !items[cursor].dir && !(jf_mode && jf_loading)) play(cursor, 1);
+      break;
     case BTN_B:
       if (jf_mode) { if (!jf_loading) jf_leave_level(); }
       else if (depth) leave_dir(); else running = 0;
@@ -1816,6 +1909,7 @@ static void wait_media(void) {   // until the selected file's thumbnail and the 
 
 static void shots(const char *out) {
   list_dir(); wait_media(); shot(out, "browse-root");
+  shots_mode = 0; list_dir(); shot(out, "browse-jellyfin-row"); shots_mode = 1; list_dir(); wait_media();   // X: Add server
   for (int i = 0; i < nitems; i++) if (!strcmp(items[i].name, "Films")) { set_cursor(i); enter_dir(); break; }
   if (local_grid) {   // films with covers made from their frames
     for (int t = 0; t < 600; t++) {
@@ -1879,6 +1973,9 @@ static void shots(const char *out) {
   help_tab = 1; shot(out, "help-playing"); help_tab = 0; screen = SCR_OPTIONS;
   screen = SCR_CONNECT; snprintf(jf_code, sizeof jf_code, "722223");
   snprintf(connect_msg, sizeof connect_msg, "http://192.168.1.20:8096"); shot(out, "jellyfin-connect");
+  jf_code[0] = 0; addr_fill(); addr_edit = 1;
+  snprintf(connect_msg, sizeof connect_msg, "No Jellyfin server answered."); snprintf(connect_sub, sizeof connect_sub, "Type its address instead:");
+  shot(out, "jellyfin-address"); addr_edit = 0;
   if (!jf_logged_in()) return;
   // With a login in the user folder: the real libraries, the first grid, and a series opened.
   screen = SCR_BROWSE; jf_enter();

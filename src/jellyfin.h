@@ -22,6 +22,7 @@ const char *jf_user_name(void);
 void jf_logout(void);
 
 int jf_discover(char *server, size_t n);           // asks the LAN (UDP 7359); 1 when a server answered
+const char *jf_saved_server(void);                 // jellyfin.txt's server= (last login, or written by hand), or ""
 // Quick Connect: start shows a 6-digit code for the user to approve in the Jellyfin app or web UI.
 int jf_qc_start(const char *server, char *code, size_t n);
 int jf_qc_poll(void);                              // 1 approved and logged in (saved), 0 not yet, -1 failed
