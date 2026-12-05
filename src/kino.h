@@ -3,7 +3,7 @@
 #include <SDL2/SDL.h>
 #include <stdint.h>
 
-#define KINO_VERSION "1.3.0"
+#define KINO_VERSION "1.3.1"
 #include "dot_tokens.h"
 // The device's screen (Brick/RG35XX/RG40XX 1024x768, Smart Pro 1280x720, RG34XX 1152x768, RG CubeXX 1024x1024),
 // from dot_screen_detect() at the start of main.
