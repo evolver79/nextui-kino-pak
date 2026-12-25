@@ -124,6 +124,7 @@ enum { J_NONE, J_CONNECT, J_POLL, J_LIST, J_PLAY, J_NEXT };
 static SDL_Thread *job_th;
 static SDL_atomic_t job_done;
 static int job_kind, job_result, job_n;
+static int list_fails, list_back; static Uint32 list_at;   // the level's list: failures in a row, B pressed meanwhile, when to ask again
 static JfItem *job_items;
 static char job_id[40], job_type[32], jf_code[16], jf_server[256], connect_msg[160];
 static Uint32 next_poll;
@@ -501,8 +502,8 @@ static void jf_open(const char *id, const char *type, const char *name) {   // l
   snprintf(l->id, sizeof l->id, "%s", id); snprintf(l->type, sizeof l->type, "%s", type);
   snprintf(l->name, sizeof l->name, "%s", name);
   snprintf(job_id, sizeof job_id, "%s", id); snprintf(job_type, sizeof job_type, "%s", type);
-  jf_loading = 1;
-  start_job(J_LIST);
+  jf_loading = 1; list_fails = 0;
+  start_job(J_LIST);   // another job still running: the main loop starts it after that one
 }
 
 // No Wi-Fi link (off in the device settings, or no network in range): the Jellyfin row is greyed out and can't be
@@ -533,6 +534,7 @@ static void jf_address(void) {
 }
 
 static void jf_leave_level(void) {
+  list_fails = 0;
   if (jf_depth == 0) {   // back to the SD card
     jf_mode = 0; jf_grid = 0; free(jitems); jitems = NULL; free(jall); jall = NULL; nall = 0;
     list_dir();
@@ -594,11 +596,14 @@ static void job_finished(void) {
     }
   } else if (job_kind == J_LIST) {
     jf_loading = 0;
+    if (list_back) { list_back = 0; free(job_items); job_items = NULL; jf_leave_level(); return; }
     if (job_n < 0) {
-      show_toast(jf_logged_in() ? "Can't reach Jellyfin" : "Logged out of Jellyfin");
-      if (!jf_logged_in()) { jf_depth = 0; jf_leave_level(); }
+      if (!jf_logged_in()) { show_toast("Logged out of Jellyfin"); jf_depth = 0; jf_leave_level(); return; }
+      nitems = cursor = top = 0; jf_grid = 0;   // not the level before this one
+      list_fails++; list_at = SDL_GetTicks() + 3000;   // the main loop asks again
       return;
     }
+    list_fails = 0;
     // A series with one season opens straight on its episodes.
     if (!strcmp(job_type, "Series") && job_n == 1 && !strcmp(job_items[0].type, "Season")) {
       snprintf(job_id, sizeof job_id, "%s", job_items[0].id); snprintf(job_type, sizeof job_type, "Season");
@@ -797,8 +802,9 @@ static void draw_detail_jf(void) {
   if (jf_loading || !nitems) {
     int all_seen = !jf_loading && jf_grid && settings.sort == SORT_UNWATCHED;
     draw_thumb_area(70, 126, "", 1);
-    dot_text(dot, DOT_TITLE, jf_loading ? "Loading…" : all_seen ? "All seen" : "Nothing here", 70, 366 - DY_SHORT, DOT_TEXT, DOT_LEFT, 360);
-    if (all_seen) dot_text(dot, DOT_BODY_S, "Press SELECT to show everything.", 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
+    dot_text(dot, DOT_TITLE, list_fails ? jf_offline() ? "No Wi-Fi" : "No answer" : jf_loading ? "Loading…" : all_seen ? "All seen" : "Nothing here", 70, 366 - DY_SHORT, DOT_TEXT, DOT_LEFT, 360);
+    if (list_fails) dot_text(dot, DOT_BODY_S, "Asking Jellyfin again…", 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
+    else if (all_seen) dot_text(dot, DOT_BODY_S, "Press SELECT to show everything.", 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
     return;
   }
   JfItem *it = &jitems[cursor];
@@ -1876,7 +1882,7 @@ static void on_button(int b) {
       else if (nitems && !items[cursor].dir && !(jf_mode && jf_loading)) play(cursor, 1);
       break;
     case BTN_B:
-      if (jf_mode) { if (!jf_loading) jf_leave_level(); }
+      if (jf_mode) { if (jf_loading) list_back = 1; else jf_leave_level(); }   // loading: back once the server answered or timed out
       else if (depth) leave_dir(); else running = 0;
       break;
     case BTN_Y: open_options(); break;
@@ -2190,6 +2196,7 @@ int main(int argc, char **argv) {
         }
       }
       if (job_th && SDL_AtomicGet(&job_done)) job_finished();
+      if (jf_mode && !job_th && (jf_loading || (list_fails && screen == SCR_BROWSE && SDL_GetTicks() >= list_at))) { jf_loading = 1; start_job(J_LIST); }
       if (retry_at && SDL_GetTicks() >= retry_at && !job_th && jf_playing) {   // ask the server again: a fresh URL
         retry_at = 0; playing_jf.pos = player_pos(); jf_play_from_start = 0; start_job(J_PLAY);
       }

@@ -99,6 +99,10 @@ static char *http(const char *method, const char *path, const char *body, int *e
   int r = avio_open2(&io, url, AVIO_FLAG_READ, NULL, &o);
   av_dict_free(&o); free(hex);
   if (err) *err = r;
+  static SDL_atomic_t last;   // a lasting outage: one line, not one for every try. The path without its query: that can hold a secret
+  if (SDL_AtomicSet(&last, r < 0 ? r : 0) != r && r < 0)
+    fprintf(stderr, "jellyfin: %s %.*s: %s (Wi-Fi %s, %d dBm)\n", method, (int)strcspn(path, "?"), path, av_err2str(r),
+            wifi_state() == WIFI_OFF ? "off" : "on", wifi_dbm());
   if (r < 0) return NULL;
   size_t len = 0, cap = 8192;
   char *out = malloc(cap);
