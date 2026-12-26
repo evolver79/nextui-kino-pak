@@ -52,11 +52,17 @@ static atomic_int busy;   // the video engine is one: one decoder at a time
 
 typedef struct { void *dec; AVBSFContext *bsf; AVRational tb; AVPacket *tmp; int failed, in, out; } HwDec;
 
+// libVE is Android code: its stack check reads a word 0x28 bytes into each thread's memory and aborts when that changes
+// during a call. Here that is the first library's thread-local data, whatever that is (libasound moved it, and it did).
+// The program's own comes before every library's, so these four words, never written, keep the place still.
+static _Thread_local volatile long android_guard[4] __attribute__((aligned(16)));
+
 static int hw_available(void) {
   static int state = -1;
   if (state >= 0) return state;
   state = 0;
   const char *libs[] = { "libcdc_base.so", "libVE.so", "libMemAdapter.so", "libvideoengine.so", "libvdecoder.so" };
+  if ((char *)&android_guard[3] - (char *)__builtin_thread_pointer() != 0x28) return 0;
   for (int i = 0; i < 5; i++) if (!dlopen(libs[i], RTLD_NOW | RTLD_GLOBAL)) return 0;
   #define SYM(n) do { *(void **)&n = dlsym(RTLD_DEFAULT, #n); if (!n) return 0; } while (0)
   SYM(AddVDPlugin); SYM(CreateVideoDecoder); SYM(DestroyVideoDecoder); SYM(InitializeVideoDecoder); SYM(DecodeVideoStream);
