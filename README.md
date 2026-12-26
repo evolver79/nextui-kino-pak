@@ -15,6 +15,7 @@ Plays films and series from the SD card (`Videos/`) or a [Jellyfin](https://jell
 - **Jellyfin:** auto-discovers your server (or asks for its address when it can't find it) and signs in with Quick Connect. Supports Continue watching, Next up, cover grids, direct play or automatic transcoding, progress sync, Up next countdown, and Skip intro/recap/credits.
 - **Audio & subtitles:** choose preferred audio and subtitle languages in Options, or press **▲** while playing to switch tracks on the fly. Renders embedded, external (`.srt`/`.ass`) and Jellyfin subtitles in Noto Sans across four sizes.
 - **Picture controls:** picture filters (sharpen, warm, cool, black & white, retro CRT), aspect modes (including automatic black-bar cropping), brightness, contrast and deinterlacing.
+- **Night dim:** makes the screen darker than its lowest brightness, in three steps (**START**, or in Options).
 - **Performance:** Allwinner CedarC hardware decoding (H.264 / 8-bit HEVC up to 1080p) on TrimUI (`tg5040`), with software decoding on H700. Adapts automatically to `1024×768`, `1280×720`, `640×480`, `720×480` and `720×720` screens.
 
 ## Install
@@ -37,6 +38,7 @@ Put local videos in `Videos/` on the SD card (press **B** at `Videos` to browse 
 | **▼** | Move down | Scrub progress bar (**A** to jump) |
 | **L1 / R1** | Page up / down | Cycle picture filter |
 | **L2 / R2** | | Cycle aspect mode |
+| **START** | Night dim: off, low, medium, high | The same |
 | **SELECT** | Sort covers | Toggle subtitles |
 | **MENU** | Quit | Quit (saves position) |
 
