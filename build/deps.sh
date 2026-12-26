@@ -44,11 +44,11 @@ if [ ! -f $P/.harfbuzz-15.2.0 ]; then
   ninja -C build >/dev/null && ninja -C build install >/dev/null && touch $P/.harfbuzz-15.2.0 || exit 1
 fi
 
-if [ ! -f $P/.libass-0.17.5 ]; then
+if [ ! -f $P/.libass-0.17.5-neon ]; then
   unpack libass-0.17.5 libass-0.17.5.tar.xz && cd $S/libass-0.17.5
   ./configure -q --host=aarch64-linux-gnu --prefix=$P --disable-shared --enable-static --disable-fontconfig \
-    --disable-require-system-font-provider --disable-asm >/dev/null
-  make -s $J >/dev/null && make -s install >/dev/null && touch $P/.libass-0.17.5 || exit 1
+    --disable-require-system-font-provider >/dev/null
+  make -s $J >/dev/null && make -s install >/dev/null && touch $P/.libass-0.17.5-neon || exit 1
 fi
 
 if [ ! -f $P/.sdl2_ttf-2.24.0 ]; then
