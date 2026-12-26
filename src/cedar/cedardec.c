@@ -50,7 +50,7 @@ static ScMemOpsS *(*MemAdapterGetOpsS)(void);
 static ScMemOpsS *mem;
 static atomic_int busy;   // the video engine is one: one decoder at a time
 
-typedef struct { void *dec; AVBSFContext *bsf; AVRational tb; AVPacket *tmp; int failed, in, out; } HwDec;
+typedef struct { void *dec; AVBSFContext *bsf; AVRational tb; AVPacket *tmp; int failed, in, out, in_seen; } HwDec;   // in_seen: in, at the last picture
 
 static int hw_available(void) {
   static int state = -1;
@@ -163,11 +163,11 @@ static int copy_picture(VideoPicture *p, AVFrame *f) {
 
 // 1: a picture in f; 0: none yet; <0: the engine failed.
 static int hw_receive(HwDec *d, AVFrame *f) {
-  if (d->in > 120 && d->out == 0) d->failed = 1;   // nothing out after many packets in: not a stream it can do
+  if (d->in - d->in_seen > 120) d->failed = 1;   // nothing out for many packets: not a stream it can do, or no longer
   if (d->failed) return AVERROR_EXTERNAL;
   for (int tries = 0; tries < 4; tries++) {
     VideoPicture *p = RequestPicture(d->dec, 0);
-    if (p) { int r = copy_picture(p, f); ReturnPicture(d->dec, p); d->out++; return r < 0 ? r : 1; }
+    if (p) { d->in_seen = d->in; int r = copy_picture(p, f); ReturnPicture(d->dec, p); d->out++; return r < 0 ? r : 1; }
     int r = DecodeVideoStream(d->dec, 0, 0, 0, 0);
     if (r < 0 || r == R_RESCHANGE) { d->failed = 1; return AVERROR_EXTERNAL; }
     if (r == R_NOBS) return 0;
@@ -197,13 +197,15 @@ static int start_sw(AVCodecContext *avctx) {
   hw_close(c->hw); c->hw = NULL;
   const AVCodec *dec = avcodec_find_decoder_by_name(avctx->codec_id == AV_CODEC_ID_HEVC ? "hevc" : "h264");
   if (!dec || !(c->sw = avcodec_alloc_context3(dec))) return AVERROR(ENOMEM);
-  avcodec_parameters_to_context(c->sw, c->par);
+  int r = avcodec_parameters_to_context(c->sw, c->par);
   c->sw->pkt_timebase = avctx->pkt_timebase;
   c->sw->thread_count = 4;
   c->sw->flags2 |= AV_CODEC_FLAG2_FAST;
   c->sw->skip_loop_filter = AVDISCARD_NONKEY;
   av_log(avctx, AV_LOG_WARNING, "video engine gave up: decoding in software from here\n");
-  return avcodec_open2(c->sw, dec, NULL);
+  if (r >= 0) r = avcodec_open2(c->sw, dec, NULL);
+  if (r < 0) avcodec_free_context(&c->sw);
+  return r;
 }
 
 static av_cold int cedar_init(AVCodecContext *avctx) {
@@ -242,6 +244,7 @@ static int sw_receive(AVCodecContext *avctx, AVFrame *frame) {
 static int cedar_receive_frame(AVCodecContext *avctx, AVFrame *frame) {
   CedarCtx *c = avctx->priv_data;
   if (c->sw) return sw_receive(avctx, frame);
+  if (!c->hw) return AVERROR_EXTERNAL;   // neither could be opened, the last time one was needed
   for (int spins = 0; ; spins++) {
     int r = hw_receive(c->hw, frame);
     if (r > 0) {
