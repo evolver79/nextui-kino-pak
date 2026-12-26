@@ -68,7 +68,8 @@ if [ ! -f $P/.libplacebo-7.387.0 ]; then
   ninja -C build >/dev/null && ninja -C build install >/dev/null && touch $P/.libplacebo-7.387.0 || exit 1
 fi
 
-if [ ! -f $P/.ffmpeg-9.1 ]; then
+CEDAR=$(cksum < /w/src/cedar/cedardec.c | cut -d' ' -f1)   # a changed decoder builds FFmpeg again
+if [ ! -f $P/.ffmpeg-9.1-$CEDAR ]; then
   unpack ffmpeg-9.1 ffmpeg-9.1.tar.xz && cd $S/ffmpeg-9.1
   # Kino's decoders on the Brick's video engine (src/cedar): after FFmpeg's own, so those stay the default.
   cp /w/src/cedar/cedardec.c libavcodec/
@@ -81,7 +82,7 @@ if [ ! -f $P/.ffmpeg-9.1 ]; then
     --disable-programs --disable-doc --disable-debug --disable-encoders --disable-muxers --disable-devices \
     --disable-hwaccels --disable-vaapi --disable-vdpau --disable-xlib --disable-libxcb --disable-sdl2 \
     --disable-iconv --disable-lzma --disable-bzlib --enable-network --enable-zlib >/dev/null
-  make -s $J >/dev/null && make -s install >/dev/null && touch $P/.ffmpeg-9.1 || exit 1
+  make -s $J >/dev/null && make -s install >/dev/null && touch $P/.ffmpeg-9.1-$CEDAR || exit 1
 fi
 
 YUV=$(cksum < /w/build/mpv-sw-yuv.py | cut -d' ' -f1)   # a changed patch builds mpv again
