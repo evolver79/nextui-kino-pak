@@ -287,6 +287,12 @@ static const char *cover_of(int i) {   // a picture next to the film, else frame
 
 static int grid_mode(void) { return jf_mode ? jf_grid : local_grid; }
 static int in_grid(void) { return grid_mode() && nitems && !(jf_mode && jf_loading); }
+static Uint32 awake_at;    // the last button press or new background: menus draw at full speed for a second after it
+static int title_scrolls;  // the last frame had a title that may be scrolling
+static void title_scroll(int st, const char *s, int x, int y, Uint32 rgb, int maxw) {
+  if (dot_text_w(dot, st, s) > maxw / 2) title_scrolls = 1;   // half: the same name in the list's row may have less room
+  dot_text_scroll(dot, st, s, x, y, rgb, maxw);
+}
 
 // --- browsing -------------------------------------------------------------------------------------------------
 static void want_media(void) {
@@ -800,7 +806,8 @@ static void draw_detail_jf(void) {
   if (strcmp(it->type, "Special")) jf_image_url(it, THUMB_W, THUMB_H, url, sizeof url); else url[0] = 0;
   draw_thumb_area(70, 126, url, url[0] == 0);
   int ep_of_series = !strcmp(it->type, "Episode") && it->series[0];   // episodes: the series is the title
-  dot_text_scroll(dot, DOT_TITLE, ep_of_series ? it->series : it->name, 70, 366 - DY_SHORT, DOT_TEXT, 360);   // too long: it scrolls
+  title_scroll(DOT_TITLE, ep_of_series ? it->series : it->name, 70, 366 - DY_SHORT, DOT_TEXT, 360);   // too long: it scrolls
+  if (ep_of_series && dot_text_w(dot, DOT_TITLE, it->name) > 180) title_scrolls = 1;   // the list's row scrolls the episode's name
   jf_label(it, buf, sizeof buf);
   if (ep_of_series) { size_t l = strlen(buf); snprintf(buf + l, sizeof buf - l, " · %s", it->name); }
   dot_text(dot, DOT_LABEL_T, buf, 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
@@ -834,7 +841,7 @@ static void draw_detail(void) {
   item_path(cursor, path, sizeof path);
   title_of(it->name, title, sizeof title);
   draw_thumb_area(70, 126, path, it->dir);
-  dot_text_scroll(dot, DOT_TITLE, it->dir ? it->name : title, 70, 366 - DY_SHORT, DOT_TEXT, 360);   // too long: it scrolls
+  title_scroll(DOT_TITLE, it->dir ? it->name : title, 70, 366 - DY_SHORT, DOT_TEXT, 360);   // too long: it scrolls
   if (it->virt && jf_offline()) {
     dot_text(dot, DOT_LABEL_T, "Server · no Wi-Fi", 70, 420 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
     dot_text(dot, DOT_BODY_S, "Jellyfin needs Wi-Fi. Turn it on in the device settings.", 70, 462 - DY_SHORT, DOT_LABEL, DOT_LEFT, 360);
@@ -940,7 +947,7 @@ static void draw_grid(void) {   // 5 x 2 covers; the focused one's name in the h
   unsigned key = (unsigned)jf_mode * 7u + (unsigned)jf_depth * 131u + (unsigned)nitems * 17u + (unsigned)settings.sort;
   for (const char *c = jf_mode ? jstack[jf_depth].name : cwd; *c; c++) key = key * 33u + (unsigned char)*c;
   dot_grid(dot, &dg, (int)key, nitems, GCOLS, GROWS, top, cursor, 40, 96, GPW, GPH, 16, DOT_PEEK_BELOW | DOT_PEEK_ABOVE, grid_cell, NULL);
-  dot_text_scroll(dot, DOT_TITLE, name, 40, 22, DOT_ON_GROUND, CW - lw - 40);   // over the row before, peeking out
+  title_scroll(DOT_TITLE, name, 40, 22, DOT_ON_GROUND, CW - lw - 40);   // over the row before, peeking out
   dot_text(dot, DOT_LABEL_T, label, RIGHT, 30, DOT_ON_GROUND, DOT_RIGHT, 0);
   DotHint h[4]; int n = 0;
   if (folder) h[n++] = (DotHint){ "A", "Open" };
@@ -1029,7 +1036,7 @@ static int ambient(const char *url) {   // draws the background; 0 when there is
         amb_bigpx[y * AMB_BW + x] = o;
       }
       SDL_UpdateTexture(amb_big[k], NULL, amb_bigpx, AMB_BW * 4);
-      amb_cur = k; amb_n++; amb_t0 = SDL_GetTicks();
+      amb_cur = k; amb_n++; amb_t0 = awake_at = SDL_GetTicks();
       snprintf(amb_key, sizeof amb_key, "%s", url);
     }
   }
@@ -1547,7 +1554,7 @@ static void draw_next(void) {   // Up next: the episode's picture and names, and
   draw_thumb_area(70, 126 + r, next_pic, 0);
   int tx = 70 + CARD_PIC_W + 32, tw = RIGHT - 30 - tx;
   dot_text(dot, DOT_LABEL_T, series, tx, 132 + r, DOT_LABEL, DOT_LEFT, tw);
-  dot_text_scroll(dot, DOT_TITLE, name, tx, 172 + r, DOT_TEXT, tw);
+  title_scroll(DOT_TITLE, name, tx, 172 + r, DOT_TEXT, tw);
   if (*line) dot_text(dot, DOT_BODY_S, line, tx, 226 + r, DOT_LABEL, DOT_LEFT, tw);
   Uint32 now = SDL_GetTicks(); int left = next_at > now ? (int)((next_at - now + 999) / 1000) : 0;
   dot_adot(dot, 70, 384 - DY + r, dot_accent(dot));
@@ -2036,6 +2043,22 @@ static double cpu_seconds(void) {
   return u.ru_utime.tv_sec + u.ru_stime.tv_sec + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6;
 }
 
+// Nothing on screen moves by itself: a menu or a paused film, a second after the last button.
+static int at_rest(int held) {
+  Uint32 now = SDL_GetTicks();
+  return (screen == SCR_BROWSE || screen == SCR_OPTIONS || screen == SCR_HELP || (screen == SCR_PLAY && player_paused())) &&
+         held < 0 && now - awake_at > 1000 && now >= toast_until && !notice_at && !busy_shown && !picker_shown && !job_th && !jf_loading;
+}
+// SDL_WaitEventTimeout looks every millisecond on these screens (fbdev); in the menus every 8 will do.
+static int wait_event(SDL_Event *e, int ms) {
+  if (screen == SCR_PLAY && !player_paused()) return SDL_WaitEventTimeout(e, ms);
+  for (Uint32 t0 = SDL_GetTicks();;) {
+    if (SDL_PollEvent(e)) return 1;
+    int left = ms - (int)(SDL_GetTicks() - t0);
+    if (left <= 0) return 0;
+    SDL_Delay(left < 8 ? left : 8);
+  }
+}
 static int bench(const char *file, double secs) {
   const char *flt = getenv("KINO_FILTER");   // measure a filter: KINO_FILTER=2 kino --bench ...
   if (flt) { settings.filter = atoi(flt) % NFILTER; player_apply_settings(); }
@@ -2132,20 +2155,21 @@ int main(int argc, char **argv) {
       SDL_Event e;
       // menus: about 60 frames a second, so lists and cards move smoothly (Dot's motion); playing: the film paces it
       static Uint32 frame_at;   // when the last frame was drawn: wait only for what's left of this one
-      int period = screen == SCR_PLAY ? 33 : 16, since = (int)(SDL_GetTicks() - frame_at);
-      int r, got = SDL_WaitEventTimeout(&e, since >= period ? 1 : period - since);
+      int period = at_rest(held) ? (title_scrolls ? 33 : 100) : screen == SCR_PLAY ? 33 : 16, since = (int)(SDL_GetTicks() - frame_at);
+      int r, got = wait_event(&e, since >= period ? 1 : period - since);
       while (got) {
         if (e.type == SDL_QUIT) running = 0;
         else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
           int b = e.cbutton.button;
+          awake_at = SDL_GetTicks();
           on_button(b);
           if (b == BTN_UP || b == BTN_DOWN || b == BTN_LEFT || b == BTN_RIGHT) { held = b; repeat_at = SDL_GetTicks() + 400; }
-        } else if (e.type == SDL_CONTROLLERBUTTONUP && e.cbutton.button == held) held = -1;
+        } else if (e.type == SDL_CONTROLLERBUTTONUP && e.cbutton.button == held) { held = -1; awake_at = SDL_GetTicks(); }
         else if (e.type == SDL_CONTROLLERAXISMOTION && (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
                                                         e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
           static int down[2];   // a trigger counts as a press when it crosses half way
           int i = e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT, now_down = e.caxis.value > 16000;
-          if (now_down && !down[i]) on_button(i ? BTN_R2 : BTN_L2);
+          if (now_down && !down[i]) awake_at = SDL_GetTicks(), on_button(i ? BTN_R2 : BTN_L2);
           down[i] = now_down;
         }
         else if ((r = player_handle(&e)) && screen != SCR_BROWSE) {
@@ -2201,6 +2225,7 @@ int main(int argc, char **argv) {
       if (screen == SCR_PLAY && !fresh && !player_paused() && !on_bar && SDL_GetTicks() >= overlay_until + DOT_SLIDE_MS + 50 &&
           !notice_at && !busy_shown && !picker_shown && !lost_tries && player_buffering() < 0) continue;
       frame_at = SDL_GetTicks();
+      title_scrolls = 0;
       draw();
       SDL_RenderPresent(ren);
     }

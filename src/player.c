@@ -30,7 +30,7 @@ static int npend;
 // engine) the whole UI froze with it, buttons and quitting included.
 enum { O_POS = 1, O_DUR, O_WAIT, O_IDLE, O_PAUSE, O_BUFPCT, O_CEND, O_SPEED, O_CDUR, O_DW, O_DH, O_IL, O_SID, O_SLANG, O_SNUM,
        O_TRACKS, R_DEC = 100, R_CODEC };
-static struct { double pos, dur, cend, cdur; int wait, idle, pause, il; int64_t bufpct, speed, dw, dh; int subs;
+static struct { double pos, dur, cend, cdur; int wait, idle, pause, il; int64_t bufpct, speed, dw, dh; char matrix[16], levels[16]; int subs;
                 char sid[16], slang[16], snum[16]; } o;
 // Subtitle tracks as Kino sees them, and Kino choosing one by the Prefer languages (mpv's own slang only picks among
 // tracks there at load and compares the tags as they are, so "English" from Jellyfin never matched "eng").
@@ -96,6 +96,8 @@ static void on_property(mpv_event_property *p) {
   else if (!strcmp(p->name, "demuxer-cache-duration")) o.cdur = d;
   else if (!strcmp(p->name, "dwidth")) o.dw = i;
   else if (!strcmp(p->name, "dheight")) o.dh = i;
+  else if (!strcmp(p->name, "video-out-params/colormatrix")) snprintf(o.matrix, sizeof o.matrix, "%s", have ? str : "");
+  else if (!strcmp(p->name, "video-out-params/colorlevels")) snprintf(o.levels, sizeof o.levels, "%s", have ? str : "");
   else if (!strcmp(p->name, "sid")) snprintf(o.sid, sizeof o.sid, "%s", have ? str : "no");
   else if (!strcmp(p->name, "current-tracks/sub/lang")) snprintf(o.slang, sizeof o.slang, "%s", str);
   else if (!strcmp(p->name, "current-tracks/sub/id")) snprintf(o.snum, sizeof o.snum, "%s", str);
@@ -144,7 +146,7 @@ static void on_property(mpv_event_property *p) {
     pick_sub();
     pick_audio();
   } else if (!strcmp(p->name, "video-frame-info/interlaced")) {
-    o.il = f;   // mpv 0.35 has no deinterlace "auto": on when the picture says it's interlaced
+    o.il = f;   // mpv 0.35 had no deinterlace "auto" (newer ones do): on when the picture says it's interlaced
     if (f && active && settings.deint == DEINT_AUTO && !deint_checked) { deint_checked = 1; setp("deinterlace", "yes"); }
   }
 }
@@ -155,6 +157,7 @@ static void observe(void) {
     { "demuxer-cache-time", MPV_FORMAT_DOUBLE }, { "cache-speed", MPV_FORMAT_INT64 },
     { "demuxer-cache-duration", MPV_FORMAT_DOUBLE }, { "dwidth", MPV_FORMAT_INT64 }, { "dheight", MPV_FORMAT_INT64 },
     { "video-frame-info/interlaced", MPV_FORMAT_FLAG }, { "sid", MPV_FORMAT_STRING },
+    { "video-out-params/colormatrix", MPV_FORMAT_STRING }, { "video-out-params/colorlevels", MPV_FORMAT_STRING },
     { "current-tracks/sub/lang", MPV_FORMAT_STRING }, { "current-tracks/sub/id", MPV_FORMAT_STRING },
     { "track-list", MPV_FORMAT_NODE } };
   for (unsigned k = 0; k < sizeof p / sizeof *p; k++) mpv_observe_property(mpv, k + 1, p[k].n, p[k].f);
@@ -199,10 +202,11 @@ static void sub_apply(void) {
 // At once, not with the next frame: a paused film draws none, and its subtitles would stay under the controls.
 void player_sub_above(int pct) { if (pct != sub_top) { sub_top = pct; if (mpv) sub_apply(); } }
 #define CROP_LIT 3   // samples of 48 that may be bright in a bar (a logo, noise)
-static int crop_px_lit(const unsigned char *p) { return p[0] + p[1] + p[2] > 3 * 36; }   // bgr0
+static int crop_bpp = 4;   // bytes a pixel: 4 bgr0, 1 the brightness plane of a YUV frame, where black is 16 (0 in full range)
+static int crop_px_lit(const unsigned char *p) { return crop_bpp == 1 ? p[0] > 47 : p[0] + p[1] + p[2] > 3 * 36; }
 static int crop_row_black(const unsigned char *px, int pitch, int y, int x0, int x1) {
   int lit = 0;
-  for (int i = 0; i < 48; i++) if (crop_px_lit(px + y * pitch + 4 * (x0 + (x1 - x0 - 1) * i / 47)) && ++lit > CROP_LIT) return 0;
+  for (int i = 0; i < 48; i++) if (crop_px_lit(px + y * pitch + crop_bpp * (x0 + (x1 - x0 - 1) * i / 47)) && ++lit > CROP_LIT) return 0;
   return 1;
 }
 static int crop_row_black_edges(const unsigned char *px, int pitch, int y, int w) {   // outer fifths only
@@ -210,12 +214,12 @@ static int crop_row_black_edges(const unsigned char *px, int pitch, int y, int w
 }
 static int crop_col_black(const unsigned char *px, int pitch, int x, int y0, int y1) {
   int lit = 0;
-  for (int i = 0; i < 48; i++) if (crop_px_lit(px + (y0 + (y1 - y0 - 1) * i / 47) * pitch + 4 * x) && ++lit > CROP_LIT) return 0;
+  for (int i = 0; i < 48; i++) if (crop_px_lit(px + (y0 + (y1 - y0 - 1) * i / 47) * pitch + crop_bpp * x) && ++lit > CROP_LIT) return 0;
   return 1;
 }
 static int crop_detect(const unsigned char *px, int pitch, int w, int h, Crop *c) {
   int lit = 0;   // a black or nearly black frame (a fade, a night scene) says nothing
-  for (int gy = 1; gy < 16; gy++) for (int gx = 1; gx < 16; gx++) lit += crop_px_lit(px + (h * gy / 16) * pitch + 4 * (w * gx / 16));
+  for (int gy = 1; gy < 16; gy++) for (int gx = 1; gx < 16; gx++) lit += crop_px_lit(px + (h * gy / 16) * pitch + crop_bpp * (w * gx / 16));
   if (lit < 8) return -1;
   int t = 0, b = 0, l = 0, r = 0;
   while (t < h / 3 && crop_row_black(px, pitch, t, 0, w)) t++;
@@ -279,6 +283,22 @@ static void cmd(const char *a, const char *b, const char *c) {
   const char *v[] = { a, b, c, NULL }; mpv_command_async(mpv, 0, v);
 }
 
+// Screen pixels per logical pixel: 720x480 shows the 1152x768 layout at 0.625. The film is drawn in screen pixels; more
+// would be work the screen can't show.
+static double screen_scale(void) {
+  static double s;
+  if (s) return s;
+  SDL_DisplayMode m;
+  s = 1;
+  if (SDL_GetCurrentDisplayMode(0, &m) == 0 && m.w > 0 && m.h > 0) {
+    if ((m.w > m.h) != (W > H) && W != H) { int t = m.w; m.w = m.h; m.h = t; }   // a panel mounted sideways
+    s = fmin(1, fmin((double)m.w / W, (double)m.h / H));
+  }
+  fprintf(stderr, "video drawn at %.3f of %dx%d\n", s, W, H);
+  return s;
+}
+// Zoom enlarges a part of the film: drawn at the screen's size it would be soft.
+static double draw_scale(void) { return settings.aspect == ASPECT_ZOOM ? 1 : screen_scale(); }
 int player_init(SDL_Renderer *r, int audio, const char *mpv_dir) {
   ren = r;
   ev_mpv = SDL_RegisterEvents(2); ev_redraw = ev_mpv + 1;
@@ -293,22 +313,24 @@ int player_init(SDL_Renderer *r, int audio, const char *mpv_dir) {
   mpv_set_option_string(mpv, "vd-lavc-fast", "yes");           // skip bit-exact steps the eye won't miss
   mpv_set_option_string(mpv, "vd-lavc-skiploopfilter", "nonkey");
   mpv_set_option_string(mpv, "framedrop", "decoder+vo");
-  mpv_set_option_string(mpv, "sws-scaler", "fast-bilinear");
+  mpv_set_option_string(mpv, "sws-scaler", "area");   // fast-bilinear skips pixels when it shrinks a 1080p film; bilinear when enlarging
+  mpv_set_option_string(mpv, "sws-fast", "yes");   // without it mpv adds flags that put every pixel through FFmpeg's slowest C code
   mpv_set_option_string(mpv, "sub-auto", "fuzzy");               // film.srt / film.en.srt next to the file
   mpv_set_option_string(mpv, "sub-font-size", "54");   // about mpv's default (55); 46 was small on the 3.5" screen
   // libass is built without fontconfig, so it finds no fonts by itself and text subtitles (.srt, Jellyfin's, and text
-  // tracks inside a film) came out blank. mpv 0.35 only looks for subtitle fonts in its config folder (fonts/ there),
+  // tracks inside a film) came out blank. mpv only looks for subtitle fonts in its config folder (fonts/ there),
   // which libmpv has off: so on, at Kino.pak/mpv, which holds Noto Sans (made to be read, not Dot's look) and no
   // mpv.conf. Fonts inside an .mkv still work; picture subtitles (PGS, VobSub) need none.
   mpv_set_option_string(mpv, "config", "yes");
   mpv_set_option_string(mpv, "config-dir", mpv_dir);
   mpv_set_option_string(mpv, "sub-font-provider", "none");
-  mpv_set_option_string(mpv, "sub-ass-vsfilter-aspect-compat", "no");   // ASS subtitles (MKV, Jellyfin) keep their shape when 4:3/16:9/Stretch reshape the picture
+  mpv_set_option_string(mpv, "sub-ass-use-video-data", "none");   // ASS subtitles (MKV, Jellyfin) keep their shape when 4:3/16:9/Stretch reshape the picture
   mpv_set_option_string(mpv, "sub-font", "Noto Sans");
   // A black box behind the text (75 %: a little of the picture shows through), easier to read than an outline alone
   // over a busy picture; the border size is the box's padding
   mpv_set_option_string(mpv, "sub-back-color", "#C0000000");
   mpv_set_option_string(mpv, "sub-border-size", "6");
+  mpv_set_option_string(mpv, "sub-border-style", "background-box");
   mpv_set_option_string(mpv, "osd-level", "0");
   mpv_set_option_string(mpv, "input-default-bindings", "no");
   mpv_set_option_string(mpv, "terminal", "no");   // mpv's messages come as events instead: written out with keys hidden
@@ -376,7 +398,7 @@ void player_open(const char *path, double start) {
   char opt[64]; snprintf(opt, sizeof opt, "start=%.1f,pause=no", start > 0 ? start : 0);
   player_apply_settings();
   if (loaded && !stopping) replaced++;   // the open one ends with STOP first (after a stop, that end is the stop's)
-  const char *v[] = { "loadfile", path, "replace", opt, NULL };
+  const char *v[] = { "loadfile", path, "replace", "-1", opt, NULL };   // -1: the playlist index, mpv 0.38 and later
   mpv_command_async(mpv, 0, v);
   o_reset();
   active = 1; stopping = 0; frames = 0; deint_checked = 0; crop_reset();
@@ -436,6 +458,33 @@ int player_handle(SDL_Event *e) {
 
 static double aspect_target(double fa);
 
+// The film as it was decoded (YUV), for the GPU to colour: less to convert and to send. 0: RGB from mpv, where the GPU
+// or SDL doesn't know the format or the film's colours (HDR, full-range HD).
+static int gpu_colours(SDL_YUV_CONVERSION_MODE *mode) {
+  static int can = -1;
+  if (can < 0) {
+    SDL_RendererInfo ri; can = 0;
+    if (SDL_GetRendererInfo(ren, &ri) == 0) for (Uint32 i = 0; i < ri.num_texture_formats; i++) can |= ri.texture_formats[i] == SDL_PIXELFORMAT_IYUV;
+    fprintf(stderr, "video colours: %s\n", can ? "GPU" : "CPU");
+  }
+  int full = !strcmp(o.levels, "full");
+  if (!strcmp(o.matrix, "bt.601")) *mode = full ? SDL_YUV_CONVERSION_JPEG : SDL_YUV_CONVERSION_BT601;
+  else if (!strcmp(o.matrix, "bt.709") && !full) *mode = SDL_YUV_CONVERSION_BT709;
+  else return 0;
+  return can;
+}
+// The accent colour of a YUV frame, from a 64x36 sample of it.
+static Uint32 accent_of_yuv(const unsigned char *y, int pitch, int w, int h) {
+  static unsigned char buf[36][64][4];
+  const unsigned char *u = y + pitch * h, *v = u + pitch / 2 * (h / 2);
+  for (int j = 0; j < 36; j++) for (int i = 0; i < 64; i++) {
+    int sy = j * h / 36, sx = i * w / 64, k = sy / 2 * (pitch / 2) + sx / 2;
+    int l = 298 * (y[sy * pitch + sx] - 16) + 128, b = u[k] - 128, r = v[k] - 128;
+    int c[3] = { (l + 541 * b) >> 8, (l - 55 * b - 136 * r) >> 8, (l + 459 * r) >> 8 };
+    for (int n = 0; n < 3; n++) buf[j][i][n] = c[n] < 0 ? 0 : c[n] > 255 ? 255 : c[n];
+  }
+  return media_accent_of(buf[0][0], 64, 36, 64 * 4, 1);
+}
 int player_frame(void) {
   if (!pending) return 0;
   pending = 0;
@@ -450,19 +499,27 @@ int player_frame(void) {
   if (fh > H) { fh = H; fw = (int)(H * ta + .5); }
   // Drawn at the size it is shown, also for videos smaller than the screen (mpv scales them up): subtitles are then
   // drawn pixel for pixel, sharp. Letting SDL scale a smaller frame up made them soft.
-  fw &= ~1; fh &= ~1;
-  if (!tex || fw != tw || fh != th) {
+  int sw = (int)(fw * screen_scale() + .5) & ~1;
+  fw = (int)(fw * draw_scale() + .5) & ~1; fh = (int)(fh * draw_scale() + .5) & ~1;
+  static int was_yuv;
+  SDL_YUV_CONVERSION_MODE mode; int yuv = gpu_colours(&mode);
+  // But a YUV film of one to two times the screen's size is drawn at its own size, a plain copy for the CPU, and the GPU makes
+  // it smaller, subtitles too. Beyond twice, the GPU would skip pixels.
+  if (yuv && ta == fa && vw >= sw && vw <= 2 * sw && !(vw & 1) && !(vh & 1)) { fw = vw; fh = vh; }
+  if (yuv) SDL_SetYUVConversionMode(mode);
+  if (!tex || fw != tw || fh != th || yuv != was_yuv) {
     if (tex) SDL_DestroyTexture(tex);
-    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, fw, fh);
-    tw = fw; th = fh;
+    tex = SDL_CreateTexture(ren, yuv ? SDL_PIXELFORMAT_IYUV : SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, fw, fh);
+    tw = fw; th = fh; was_yuv = yuv;
   }
   void *px; int pitch;
   if (SDL_LockTexture(tex, NULL, &px, &pitch) != 0) return 0;
   int size[2] = { tw, th }; size_t stride = pitch;
-  mpv_render_param rp[] = { { MPV_RENDER_PARAM_SW_SIZE, size }, { MPV_RENDER_PARAM_SW_FORMAT, "bgr0" },
+  mpv_render_param rp[] = { { MPV_RENDER_PARAM_SW_SIZE, size }, { MPV_RENDER_PARAM_SW_FORMAT, yuv ? "yuv420p" : "bgr0" },
                             { MPV_RENDER_PARAM_SW_STRIDE, &stride }, { MPV_RENDER_PARAM_SW_POINTER, px }, { 0 } };
   mpv_render_context_render(rctx, rp);
-  if (frames++ % 48 == 0) accent = media_accent_of(px, tw, th, pitch, 1);
+  if (frames++ % 48 == 0) accent = yuv ? accent_of_yuv(px, pitch, tw, th) : media_accent_of(px, tw, th, pitch, 1);
+  crop_bpp = yuv ? 1 : 4;
   crop_update(px, pitch, tw, th);
   SDL_UnlockTexture(tex);
   mpv_render_context_report_swap(rctx);
@@ -476,7 +533,6 @@ static double aspect_target(double fa) {
   if (settings.aspect == ASPECT_STRETCH) return (double)W / H;
   return fa;
 }
-static int aspect_reshapes(void) { return settings.aspect == ASPECT_4_3 || settings.aspect == ASPECT_16_9 || settings.aspect == ASPECT_STRETCH; }
 
 SDL_Texture *player_texture(SDL_Rect *src, SDL_Rect *d) {
   if (!tex) return NULL;
@@ -525,7 +581,8 @@ void player_apply_settings(void) {
   #define ADD(...) n += snprintf(g + n, sizeof g - n, "%s", n ? "," : ""), n += snprintf(g + n, sizeof g - n, __VA_ARGS__)
   // First down to screen size: a 1080p picture has 2-3x the pixels the filters (and mpv after them) need.
   if ((settings.brightness || settings.contrast || settings.filter) && settings.filter != FILTER_CRT)
-    ADD("scale=w='min(iw,%d)':h='min(ih,%d)':force_original_aspect_ratio=decrease:flags=fast_bilinear", W, H);
+    ADD("scale=w='min(iw,%d)':h='min(ih,%d)':force_original_aspect_ratio=decrease:flags=area",
+        (int)(W * draw_scale() + .5), (int)(H * draw_scale() + .5));
   // Brightness as a curve on the light (limited range, 16-235) that keeps black black: dark scenes open up without
   // the bars and the night going grey, as an added brightness made them. Contrast stays mpv's eq.
   if (settings.contrast) ADD("eq=contrast=%.2f", 1 + settings.contrast / 50.0);
@@ -545,7 +602,7 @@ void player_apply_settings(void) {
   setp("deinterlace", settings.deint == DEINT_ON ? "yes" : "no");
   if (settings.deint == DEINT_AUTO) deint_checked = 0;
   setp("sub-visibility", settings.subs ? "yes" : "no");
-  setp("keepaspect", aspect_reshapes() ? "no" : "yes");   // 4:3, 16:9, Stretch: the picture fills the frame (player_frame)
+  setp("keepaspect", "no");   // player_frame asks for the right shape already; fitting the film into it again left a strip at the edge
   char sc[16]; snprintf(sc, sizeof sc, "%.2f", SUBSIZE_SCALE[settings.subsize]);
   setp("sub-scale", sc);
   char slang[16]; snprintf(slang, sizeof slang, "%s%s%s", settings.prefer1, *settings.prefer2 ? "," : "", settings.prefer2);

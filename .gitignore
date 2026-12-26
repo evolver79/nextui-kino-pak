@@ -11,3 +11,4 @@ Kino.pak/fonts/
 Kino.pak/licenses/
 Kino.pak/LICENSE
 Kino.pak/mpv/
+deps/*.h

@@ -67,6 +67,6 @@ Run `build/shots.sh` to render headless screenshots (`DOT_SCREEN=1280x720`, `720
 
 ## Licence
 
-Kino's own code is MIT ([LICENSE](LICENSE)). Because the distributed binary statically links GPL components (FFmpeg and mpv), **the compiled program is GPL-2.0-or-later**. Third-party licences (libass, FreeType, FriBidi, HarfBuzz, cJSON, Doto, Geist, Noto Sans) are included in `licenses/` and packaged inside `Kino.pak`.
+Kino's own code is MIT ([LICENSE](LICENSE)). Because the distributed binary statically links GPL components (FFmpeg and mpv), **the compiled program is GPL-2.0-or-later**. Third-party licences (libass, FreeType, FriBidi, HarfBuzz, SDL2_ttf, libplacebo, fast_float, cJSON, Doto, Geist, Noto Sans) are included in `licenses/` and packaged inside `Kino.pak`.
 
-Portions of this software are copyright © 2023 The FreeType Project (www.freetype.org). All rights reserved.
+Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org). All rights reserved.

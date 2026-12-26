@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "libavutil/mem.h"
 #include "libavutil/opt.h"
 #include "avcodec.h"
 #include "bsf.h"
@@ -79,8 +80,8 @@ static HwDec *hw_open(const AVCodecParameters *par, AVRational time_base, double
   int h265 = par->codec_id == AV_CODEC_ID_HEVC;
   if (par->format != AV_PIX_FMT_NONE && par->format != AV_PIX_FMT_YUV420P && par->format != AV_PIX_FMT_YUVJ420P) return NULL;   // 10-bit, 4:2:2
   // The pixel format may not be known yet when mpv opens the decoder: the profile tells 10-bit too.
-  if (h265 && (par->profile == FF_PROFILE_HEVC_MAIN_10 || par->profile == FF_PROFILE_HEVC_REXT)) return NULL;
-  if (!h265 && par->profile >= FF_PROFILE_H264_HIGH_10 && par->profile != FF_PROFILE_H264_CONSTRAINED_BASELINE) return NULL;
+  if (h265 && (par->profile == AV_PROFILE_HEVC_MAIN_10 || par->profile == AV_PROFILE_HEVC_REXT)) return NULL;
+  if (!h265 && par->profile >= AV_PROFILE_H264_HIGH_10 && par->profile != AV_PROFILE_H264_CONSTRAINED_BASELINE) return NULL;
   if (par->bits_per_raw_sample > 8) return NULL;
   if (par->width > 4096 || par->height > 2304) return NULL;
   if (!hw_available()) return NULL;

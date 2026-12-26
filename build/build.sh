@@ -10,12 +10,11 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/w" -w /w nextui-kino-build sh -
 set -e
 sh build/deps.sh >build/out/deps.log 2>&1 || { tail -40 build/out/deps.log; exit 1; }
 export PKG_CONFIG_PATH=/w/build/out/prefix/lib/pkgconfig
-L=/usr/lib/aarch64-linux-gnu
 aarch64-linux-gnu-gcc -O2 -Wall -o build/out/kino src/*.c src/vendor/cJSON.c ui/dot/src/dot.c \
   -Iui/dot/src -Ibuild/out/prefix/include $(pkg-config --cflags sdl2) \
   -Lbuild/out/prefix/lib -lmpv -lass -lharfbuzz -lfribidi \
-  $L/libSDL2_ttf.a -lfreetype \
-  -lavfilter -lpostproc -lavformat -lavcodec -lswresample -lswscale -lavutil \
+  -l:libSDL2_ttf.a -lfreetype \
+  -lplacebo -lavfilter -lavformat -lavcodec -lswresample -lswscale -lavutil \
   $(pkg-config --libs sdl2) -lz -lstdc++ -latomic -lpthread -ldl -lrt -lm
 cp build/out/kino build/out/kino.debug; aarch64-linux-gnu-strip build/out/kino
 ls -la build/out/kino
