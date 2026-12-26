@@ -28,7 +28,7 @@ enum { BTN_A = SDL_CONTROLLER_BUTTON_B, BTN_B = SDL_CONTROLLER_BUTTON_A, BTN_X =
        BTN_L2 = SDL_CONTROLLER_BUTTON_MAX + 1, BTN_R2 = SDL_CONTROLLER_BUTTON_MAX + 2 };   // triggers are axes in SDL
 enum { SCR_BROWSE, SCR_PLAY, SCR_OPTIONS, SCR_CONNECT, SCR_HELP, SCR_NEXT };
 enum { O_ASPECT, O_BRIGHT, O_CONTRAST, O_DEINT, O_FILTER, O_ATRACK, O_APREFER, O_APREFER2, O_SUBS, O_TRACK, O_PREFER, O_PREFER2,
-       O_HWDEC, O_QUALITY, O_AUTONEXT, NOPT };   // Ground light: settings.txt only
+       O_HWDEC, O_QUALITY, O_AUTONEXT, O_DIM, NOPT };   // Ground light: settings.txt only
 // Options in tabs (L1/R1): each tab's options in order, the first one where a tab opens.
 #define NTABS 4
 static const char *TAB_NAMES[NTABS] = { "Picture", "Audio", "Subtitles", "Brick" };
@@ -1468,10 +1468,12 @@ static void draw_options(void) {
     dot_opt(dot, x, y + 2 * P, cw, "Prefer", l1 ? l1 : "FILM'S OWN", f[O_PREFER]);
     dot_opt(dot, x, y + 3 * P, cw, "Then", l2 ? l2 : "NONE", f[O_PREFER2] | (*settings.prefer1 ? 0 : DOT_OFF));
   } else {
-    y = dot_panel(dot, 40, 108, CW, dot_panel_h(3 * P - 8) - 46, NULL);
+    y = dot_panel(dot, 40, 108, CW, dot_panel_h(4 * P - 8) - 46, NULL);
     dot_opt_toggle(dot, x, y, cw, "Hardware decoding", settings.hwdec, f[O_HWDEC]);
     dot_opt(dot, x, y + P, cw, "Jellyfin quality", QUALITY_NAMES[settings.quality], f[O_QUALITY]);
     dot_opt_toggle(dot, x, y + 2 * P, cw, "Play next episode", settings.autonext, f[O_AUTONEXT]);
+    static const char *DIMS[NDIM] = { "OFF", "LOW", "MEDIUM", "HIGH" };
+    dot_opt(dot, x, y + 3 * P, cw, "Night dim", DIMS[settings.dim], f[O_DIM]);
   }
   DotHint h[] = { { "<>", "Change" }, { "L1 R1", "Section" }, { "X", "Buttons" }, { "B", "Close" } };   // A changes too
   dot_dock(dot, h, 4);
@@ -1527,7 +1529,7 @@ static void draw_connect(void) {   // Quick Connect: the code in dots, approved 
 static const DotHint HELP_BROWSE[] = { { "A", "Open, play, resume" }, { "X", "Play from the start" }, { "B", "Back" },
   { "L1 R1", "A page up or down" }, { "SELECT", "Sort the covers" }, { "Y", "Options" }, { "MENU", "Quit" } };
 static const DotHint HELP_PLAY[] = { { "A", "Pause" }, { "<>", "10 s back, on" }, { "UP", "Audio, subtitles" }, { "DOWN", "Scrub, A jumps" },
-  { "L1 R1", "Picture filter" }, { "L2 R2", "Aspect" }, { "SELECT", "Subtitles on, off" }, { "B", "Stop, keep place" } };   // two columns: short
+  { "L1 R1", "Picture filter" }, { "L2 R2", "Aspect" }, { "SELECT", "Subtitles on, off" }, { "START", "Night dim" }, { "B", "Stop, keep place" } };   // two columns: short
 
 static int help_tab;   // 0 browsing, 1 playing (L1/R1)
 static void draw_next(void) {   // Up next: the episode's picture and names, and a countdown in dots
@@ -1654,6 +1656,12 @@ static void draw(void) {
       dot_set_alpha(dot, a); dot_pill(dot, W / 2, band_top - 24 - DOT_PILL_H, toast, 1, 0, DOT_CENTER); dot_set_alpha(dot, 1);
     } else dot_toast(dot, toast, a);
   }
+  if (settings.dim) {   // over everything
+    static const Uint8 DARK[NDIM] = { 0, 90, 140, 185 };
+    SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, DARK[settings.dim]);
+    SDL_RenderFillRect(ren, NULL);
+  }
 }
 
 // --- input ----------------------------------------------------------------------------------------------------
@@ -1701,6 +1709,7 @@ static void change_option(int dir) {
       break;
     }
     case O_HWDEC: settings.hwdec = !settings.hwdec; break;
+    case O_DIM: settings.dim = (settings.dim + NDIM + dir) % NDIM; break;
     case O_QUALITY: settings.quality = (settings.quality + NQUALITY + dir) % NQUALITY; break;   // from the next film
   }
   settings_save();
@@ -1721,6 +1730,13 @@ static void quit_jellyfin(double pos) {
 }
 
 static void on_button(int b) {
+  if (b == BTN_START) {   // on every screen
+    settings.dim = (settings.dim + 1) % NDIM;
+    settings_save();
+    show_notice(DOT_I_STAR, "NIGHT DIM", DIM_NAMES[settings.dim], settings.dim + 1, NDIM);
+    if (screen == SCR_PLAY && !player_paused()) overlay_until = 0;
+    return;
+  }
   if (b == BTN_MENU) {
     if (jf_playing) jf_pos_at_quit = player_pos();
     if (player_active()) { save_position(); player_close(); }   // Jellyfin's stop report: at the end of main

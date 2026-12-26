@@ -64,7 +64,10 @@ typedef struct {
   char prefer1[4], prefer2[4];               // subtitle languages, first and then (lang.c codes); "": the film's own / none
   char aprefer1[4], aprefer2[4];             // sound languages, the same way ("" first: the film's own)
   int autonext;                              // play the next episode when one ends (after a countdown)
+  int dim;                                   // DIM_*: darker than the screen's lowest brightness (START)
 } Settings;
+enum { DIM_OFF, DIM_LOW, DIM_MEDIUM, DIM_HIGH, NDIM };
+extern const char *DIM_NAMES[NDIM];
 enum { SUBSIZE_S, SUBSIZE_M, SUBSIZE_L, SUBSIZE_XL, NSUBSIZE };
 extern const char *SUBSIZE_NAMES[NSUBSIZE];
 extern const double SUBSIZE_SCALE[NSUBSIZE];
