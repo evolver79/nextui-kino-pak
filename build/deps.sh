@@ -68,7 +68,8 @@ if [ ! -f $P/.libplacebo-7.387.0 ]; then
   ninja -C build >/dev/null && ninja -C build install >/dev/null && touch $P/.libplacebo-7.387.0 || exit 1
 fi
 
-if [ ! -f $P/.ffmpeg-9.1 ]; then
+CEDAR=$(cksum < /w/src/cedar/cedardec.c | cut -d' ' -f1)   # a changed decoder builds FFmpeg again
+if [ ! -f $P/.ffmpeg-9.1-$CEDAR ]; then
   unpack ffmpeg-9.1 ffmpeg-9.1.tar.xz && cd $S/ffmpeg-9.1
   # Kino's decoders on the Brick's video engine (src/cedar): after FFmpeg's own, so those stay the default.
   cp /w/src/cedar/cedardec.c libavcodec/
@@ -81,17 +82,17 @@ if [ ! -f $P/.ffmpeg-9.1 ]; then
     --disable-programs --disable-doc --disable-debug --disable-encoders --disable-muxers --disable-devices \
     --disable-hwaccels --disable-vaapi --disable-vdpau --disable-xlib --disable-libxcb --disable-sdl2 \
     --disable-iconv --disable-lzma --disable-bzlib --enable-network --enable-zlib >/dev/null
-  make -s $J >/dev/null && make -s install >/dev/null && touch $P/.ffmpeg-9.1 || exit 1
+  make -s $J >/dev/null && make -s install >/dev/null && touch $P/.ffmpeg-9.1-$CEDAR || exit 1
 fi
 
 YUV=$(cksum < /w/build/mpv-sw-yuv.py | cut -d' ' -f1)   # a changed patch builds mpv again
-if [ ! -f $P/.mpv-0.42.0-$YUV ]; then
+if [ ! -f $P/.mpv-0.42.0-alsa-$YUV ]; then
   unpack mpv-0.42.0 mpv-0.42.0.tar.gz && cd $S/mpv-0.42.0
   python3 -I /w/build/mpv-sw-yuv.py video/out/libmpv_sw.c || exit 1
-  # libmpv only; video comes out through the software render API, sound through SDL2 (which the Brick has).
+  # libmpv only; video comes out through the software render API, sound through SDL2, on the H700 through ALSA.
   meson setup build --cross-file "$CROSS" --prefix=$P --libdir=lib --default-library=static --auto-features=disabled \
     -Dlibmpv=true -Dcplayer=false -Dbuild-date=false -Dmanpage-build=disabled -Dhtml-build=disabled \
-    -Dpdf-build=disabled -Dsdl2-audio=enabled -Dzlib=enabled -Diconv=disabled -Dgl=disabled -Dvulkan=disabled -Dlua=disabled -Djavascript=disabled
-  ninja -C build >/dev/null && ninja -C build install >/dev/null && touch $P/.mpv-0.42.0-$YUV || exit 1
+    -Dpdf-build=disabled -Dsdl2-audio=enabled -Dalsa=enabled -Dzlib=enabled -Diconv=disabled -Dgl=disabled -Dvulkan=disabled -Dlua=disabled -Djavascript=disabled
+  ninja -C build >/dev/null && ninja -C build install >/dev/null && touch $P/.mpv-0.42.0-alsa-$YUV || exit 1
 fi
 echo deps ok

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds build/out/kino for NextUI (tg5040 and h700) in an x86_64 Debian bullseye container cross-compiling to arm64.
 # The first run also builds FFmpeg, libass and libmpv as static libraries (build/deps.sh); later runs reuse them.
-# SDL2_ttf is linked statically too, so the binary needs only the device's SDL2, zlib and libc.
+# SDL2_ttf is linked statically too, so the binary needs only the device's SDL2, ALSA, zlib and libc.
 set -e
 cd "$(dirname "$0")/.."
 sh build/fetch.sh
@@ -15,7 +15,7 @@ aarch64-linux-gnu-gcc -O2 -Wall -o build/out/kino src/*.c src/vendor/cJSON.c ui/
   -Lbuild/out/prefix/lib -lmpv -lass -lharfbuzz -lfribidi \
   -l:libSDL2_ttf.a -lfreetype \
   -lplacebo -lavfilter -lavformat -lavcodec -lswresample -lswscale -lavutil \
-  $(pkg-config --libs sdl2) -lz -lstdc++ -latomic -lpthread -ldl -lrt -lm
+  $(pkg-config --libs sdl2) -lasound -lz -lstdc++ -latomic -lpthread -ldl -lrt -lm
 cp build/out/kino build/out/kino.debug; aarch64-linux-gnu-strip build/out/kino
 ls -la build/out/kino
 echo needs: $(aarch64-linux-gnu-objdump -p build/out/kino | grep NEEDED | tr -s " " | cut -d" " -f3 | tr "\n" " ")

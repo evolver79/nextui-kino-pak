@@ -305,7 +305,11 @@ int player_init(SDL_Renderer *r, int audio, const char *mpv_dir) {
   mpv = mpv_create();
   if (!mpv) return -1;
   mpv_set_option_string(mpv, "vo", "libmpv");
-  mpv_set_option_string(mpv, "ao", audio ? "sdl" : "null");
+  // The H700's SDL asks the sound card over and over whether there is room, and has a thread that looks for new cards.
+  // ALSA itself sleeps until there is: about 3% of a core less on an RG SP. A buffer of 0.4 s: fewer wake-ups.
+  const char *plat = getenv("PLATFORM");
+  mpv_set_option_string(mpv, "ao", !audio ? "null" : plat && !strcmp(plat, "h700") ? "alsa,sdl" : "sdl");
+  mpv_set_option_string(mpv, "alsa-buffer-time", "400000");
   mpv_set_option_string(mpv, "audio-channels", "stereo");   // the Brick has stereo only: 5.1 would fail to open
   mpv_set_option_string(mpv, "idle", "yes");
   mpv_set_option_string(mpv, "hwdec", "no");
