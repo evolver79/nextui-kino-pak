@@ -43,3 +43,21 @@ sub('''        if (mp_sws_scale(p->sws, &dst, &src) < 0) {''', '''        if (ds
             mp_image_copy(&dst, &src);
         } else if (mp_sws_scale(p->sws, &dst, &src) < 0) {''')
 open(p, 'w').write(s)
+# Fonts inside an MKV: mpv holds them all in memory, several times over. An episode with 115 MB of them took 1.3 GB, more
+# than the H700 has. Beyond 32 MB they are left out, and its subtitles use Kino's own font.
+p = 'demux/demux_mkv.c'; s = open(p).read()
+sub('''    struct ebml_attachments attachments = {0};
+    struct ebml_parse_ctx parse_ctx = {demuxer->log};
+''', '''    int64_t at = stream_tell(s);
+    uint64_t len = ebml_read_length(s);
+    if (len != EBML_UINT_INVALID && len > 32 << 20) {
+        MP_WARN(demuxer, "%d MB of fonts in the file: left out\\n", (int)(len >> 20));
+        return stream_seek(s, stream_tell(s) + len) ? 0 : -1;
+    }
+    if (!stream_seek(s, at))
+        return -1;
+
+    struct ebml_attachments attachments = {0};
+    struct ebml_parse_ctx parse_ctx = {demuxer->log};
+''')
+open(p, 'w').write(s)

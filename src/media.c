@@ -9,6 +9,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -334,6 +335,8 @@ static int worker(void *u) {
         if ((f = fopen(tf, "wb"))) { fwrite(&acc, 4, 1, f); fwrite(rgb, pw * ph * 3, 1, f); fclose(f); }
       }
     }
+
+    malloc_trim(0);   // the fonts inside an MKV can be over 100 MB: back to the system, not kept for later
 
     SDL_LockMutex(mx);
     MEnt *e = get(job);
