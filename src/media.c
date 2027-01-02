@@ -1,6 +1,6 @@
 // File facts (length, size, codec, sound) and thumbnails, worked out with FFmpeg on one background thread so the
 // browser never waits. Facts are kept in <cache>/info.txt, thumbnails in <cache>/thumbs/<hash>.rgb (accent + RGB24).
-// Entries are only removed on the main thread (in media_want), so pointers handed out stay valid for that frame.
+// Pictures are only freed on the main thread (in media_want), so pointers handed out stay valid for that frame.
 #include "kino.h"
 #include "jellyfin.h"   // jf_auth_headers
 #include <libavcodec/avcodec.h>
@@ -41,10 +41,15 @@ static MEnt *find(const char *path) {
 }
 static MEnt *get(const char *path) {
   MEnt *e = find(path);
-  if (e || nents >= MCAP) return e;
-  e = &ents[nents++];
+  if (e) return e;
+  if (nents < MCAP) e = &ents[nents++];
+  else {   // full: the longest unused one without a picture makes room (without this the worker did the same file for ever)
+    for (int i = 0; i < nents; i++) if (!ents[i].rgb && (!e || ents[i].used < e->used)) e = &ents[i];
+    if (!e) return NULL;
+    free(e->path);
+  }
   memset(e, 0, sizeof *e);
-  e->path = strdup(path);
+  e->path = strdup(path); e->used = tick;
   return e;
 }
 
@@ -270,25 +275,42 @@ static void thumb_file(const char *path, int w, int h, char *out, size_t n) {
   snprintf(out, n, "%s/thumbs/%08x%08x-%dx%d.rgb", dir, fnv(path, 2166136261u), k, w, h);
 }
 
-static void info_load(void) {
+static void info_line(FILE *f, const char *path, const MediaInfo *m) {
+  fprintf(f, "%.3f\t%d\t%d\t%d\t%s\t%s\t%s\n", m->duration, m->width, m->height, m->channels,
+          m->codec[0] ? m->codec : "-", m->container[0] ? m->container : "-", path);
+}
+static int by_used(const void *a, const void *b) {
+  Uint32 x = ((const MEnt *)a)->used, y = ((const MEnt *)b)->used;
+  return x < y ? -1 : x > y;
+}
+static void info_load(void) {   // before the worker starts
   char p[1100]; snprintf(p, sizeof p, "%s/info.txt", dir);
   FILE *f = fopen(p, "r"); if (!f) return;
-  char line[1400];
+  char line[1400]; int lines = 0;
   while (fgets(line, sizeof line, f)) {
+    lines++;
     MediaInfo m = { 1 }; char path[1100];
     line[strcspn(line, "\n")] = 0;
     if (sscanf(line, "%lf\t%d\t%d\t%d\t%15[^\t]\t%7[^\t]\t%1099[^\n]", &m.duration, &m.width, &m.height, &m.channels,
                m.codec, m.container, path) == 7) {
-      MEnt *e = get(path); if (e) e->info = m;
+      MEnt *e = get(path); if (e) { e->info = m; e->used = ++tick; }   // more lines than fit: the last ones stay
     }
   }
+  int bad = ferror(f);
   fclose(f);
+  if (bad || lines < nents + 256) return;
+  // Lines of files that made room, or that came back: written again without them, the oldest first.
+  char tmp[1110]; snprintf(tmp, sizeof tmp, "%s.tmp", p);
+  if (!(f = fopen(tmp, "w"))) return;
+  qsort(ents, nents, sizeof *ents, by_used);
+  for (int i = 0; i < nents; i++) info_line(f, ents[i].path, &ents[i].info);
+  bad = ferror(f);
+  if (fclose(f) || bad) remove(tmp); else rename(tmp, p);   // the card is full: the old list stays
 }
 static void info_append(const char *path, const MediaInfo *m) {
   char p[1100]; snprintf(p, sizeof p, "%s/info.txt", dir);
   FILE *f = fopen(p, "a"); if (!f) return;
-  fprintf(f, "%.3f\t%d\t%d\t%d\t%s\t%s\t%s\n", m->duration, m->width, m->height, m->channels,
-          m->codec[0] ? m->codec : "-", m->container[0] ? m->container : "-", path);
+  info_line(f, path, m);
   fclose(f);
 }
 
@@ -372,7 +394,10 @@ void media_want(const char *thumb_path, const char **info_paths, int n) {
   tick++;
   snprintf(want_thumb, sizeof want_thumb, "%s", thumb_path ? thumb_path : "");
   nwant = n < NWANT ? n : NWANT;
-  for (int i = 0; i < nwant; i++) snprintf(want_info[i], sizeof want_info[i], "%s", info_paths[i]);
+  for (int i = 0; i < nwant; i++) {
+    snprintf(want_info[i], sizeof want_info[i], "%s", info_paths[i]);
+    MEnt *e = find(want_info[i]); if (e) e->used = tick;
+  }
   if (want_thumb[0]) { MEnt *e = find(want_thumb); if (e) e->used = tick; }
   for (int i = 0; i < nposter; i++) { MEnt *e = find(want_poster[i]); if (e) e->used = tick; }
   // Keep at most THUMBS_IN_MEMORY pictures; the oldest go (they come back from disk quickly).
