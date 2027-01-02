@@ -39,7 +39,7 @@ Put local videos in `Videos/` on the SD card (press **B** at `Videos` to browse 
 |---|---|---|
 | **A** | Open / play / resume | Pause |
 | **B** | Back (quit at top) | Stop and save position |
-| **X** | Play from start (on the Jellyfin row: add or change server) | Skip intro / recap / credits |
+| **X** | Play from start (on the Jellyfin row: add or change server) | Skip intro / recap / credits (Jellyfin's marks, or chapters named Opening / Ending in a file on the card; the button fades after 5 s, X goes on working) |
 | **Y** | Options | Options |
 | **◄ ►** | Page (list) / move (grid) | Seek ±10 s |
 | **▲** | Move up | Audio & subtitle picker |

@@ -1,8 +1,10 @@
 // libmpv playback. Video comes out of mpv's software renderer into an SDL streaming texture at the size it will
 // roughly have on screen; sound goes through mpv's SDL2 output. mpv stays alive between files (idle).
+#define _GNU_SOURCE   // strcasestr
 #include "kino.h"
 #include <mpv/client.h>
 #include <mpv/render.h>
+#include <ctype.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -92,6 +94,31 @@ static void o_reset(void) {   // a file opening: nothing known yet, "opening" (c
 static void setp(const char *name, const char *val) {   // set a property without waiting for mpv
   char *v = (char *)val; mpv_set_property_async(mpv, 0, name, MPV_FORMAT_STRING, &v);
 }
+// The file's own chapters, for the skip button. Not cleared when a film opens: mpv only tells when the list changes.
+static struct { double at; char title[192]; } ch[64];
+static int nch;
+// "Intro" for the opening song, "Outro" for the ending song, else NULL. By the chapter's name ("OP 2", "[Group] Ending"; "Lagu
+// Pembuka" anywhere in it), or a song's name ("Title" by Artist, in quotes), which is the opening in the first half. A
+// song's length only: some releases name half the episode "Credits", and a short "Intro" is often the story.
+static const char *chapter_type(const char *title, double at, double len, double dur) {
+  static const struct { const char *w, *type; int min, max; } W[] = { { "opening", "Intro", 30, 150 }, { "op", "Intro", 30, 150 }, { "intro", "Intro", 70, 100 },
+    { "ending", "Outro", 30, 150 }, { "ed", "Outro", 30, 150 }, { "credits", "Outro", 30, 150 }, { "end credits", "Outro", 30, 150 } };
+  if (len < 30 || len > 150) return NULL;
+  if (strcasestr(title, "lagu pembuka")) return "Intro";
+  if (strcasestr(title, "lagu penutup")) return "Outro";
+  if (len >= 80 && len <= 100 && (strstr(title, "\" by ") || strstr(title, "” by "))) return at < dur / 2 ? "Intro" : "Outro";
+  const char *e = *title == '[' ? strchr(title, ']') : NULL;
+  if (e) title = e + 1;
+  while (*title == ' ') title++;
+  for (unsigned i = 0; i < sizeof W / sizeof *W; i++) {
+    size_t n = strlen(W[i].w);
+    if (strncasecmp(title, W[i].w, n) || isalpha((unsigned char)title[n])) continue;
+    const char *rest = title + n; while (*rest == ' ') rest++;
+    if (n == 2 && *rest && !isdigit((unsigned char)*rest)) continue;   // "OP", "ED 2"; not "Ed meets Al"
+    return len >= W[i].min && len <= W[i].max ? W[i].type : NULL;
+  }
+  return NULL;
+}
 static void on_property(mpv_event_property *p) {
   int have = p->format != MPV_FORMAT_NONE && p->data;
   double d = have && p->format == MPV_FORMAT_DOUBLE ? *(double *)p->data : -1;
@@ -116,6 +143,20 @@ static void on_property(mpv_event_property *p) {
   else if (!strcmp(p->name, "sid")) snprintf(o.sid, sizeof o.sid, "%s", have ? str : "no");
   else if (!strcmp(p->name, "current-tracks/sub/lang")) snprintf(o.slang, sizeof o.slang, "%s", str);
   else if (!strcmp(p->name, "current-tracks/sub/id")) snprintf(o.snum, sizeof o.snum, "%s", str);
+  else if (!strcmp(p->name, "chapter-list")) {
+    mpv_node *n = p->data; nch = 0;
+    if (have && p->format == MPV_FORMAT_NODE && n->format == MPV_FORMAT_NODE_ARRAY)
+      for (int k = 0; k < n->u.list->num && nch < 64; k++) {
+        mpv_node *c = &n->u.list->values[k]; const char *title = ""; double at = -1;
+        if (c->format != MPV_FORMAT_NODE_MAP) continue;
+        for (int j = 0; j < c->u.list->num; j++) {
+          const char *key = c->u.list->keys[j]; mpv_node *v = &c->u.list->values[j];
+          if (v->format == MPV_FORMAT_STRING && !strcmp(key, "title")) title = v->u.string;
+          else if (v->format == MPV_FORMAT_DOUBLE && !strcmp(key, "time")) at = v->u.double_;
+        }
+        ch[nch].at = at; snprintf(ch[nch].title, sizeof ch[nch].title, "%s", title); nch++;
+      }
+  }
   else if (!strcmp(p->name, "track-list") && have && p->format == MPV_FORMAT_NODE) {
     mpv_node *n = p->data; int subs = 0;
     nst = 0; nat = 0; aid_now = 0;
@@ -174,7 +215,7 @@ static void observe(void) {
     { "video-frame-info/interlaced", MPV_FORMAT_FLAG }, { "sid", MPV_FORMAT_STRING },
     { "video-out-params/colormatrix", MPV_FORMAT_STRING }, { "video-out-params/colorlevels", MPV_FORMAT_STRING },
     { "current-tracks/sub/lang", MPV_FORMAT_STRING }, { "current-tracks/sub/id", MPV_FORMAT_STRING },
-    { "track-list", MPV_FORMAT_NODE } };
+    { "track-list", MPV_FORMAT_NODE }, { "chapter-list", MPV_FORMAT_NODE } };
   for (unsigned k = 0; k < sizeof p / sizeof *p; k++) mpv_observe_property(mpv, k + 1, p[k].n, p[k].f);
 }
 
@@ -448,6 +489,14 @@ void player_drop(void) {   // the last picture: the next film started with it
 }
 
 int player_active(void) { return active; }
+
+int player_segment(int i, const char **type, double *start, double *end) {
+  if (i < 0 || i >= nch) return 0;
+  *start = ch[i].at; *end = i + 1 < nch ? ch[i + 1].at : o.dur;
+  *type = chapter_type(ch[i].title, *start, *end - *start, o.dur);
+  if (!*type) *type = "";
+  return 1;
+}
 
 // 1: the file played to its end. 2: it broke off (an error, or the stream ended well before the film did).
 int player_handle(SDL_Event *e) {

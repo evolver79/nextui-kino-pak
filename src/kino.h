@@ -120,6 +120,7 @@ void player_add_sub(const char *url, const char *title, const char *lang);   // 
 void player_close(void);                   // stops; the caller saves the position first
 void player_drop(void);                    // lets go of the last picture
 int player_active(void);
+int player_segment(int i, const char **type, double *start, double *end);   // the file's chapters, as jf_segment gives Jellyfin's
 int player_handle(SDL_Event *e);           // mpv's events; 1 when the file ended, 2 when it broke off
 int player_buffering(void);                // -1 playing; 0-100 buffered before carrying on; 101 opening or seeking
 double player_cache_secs(void);
