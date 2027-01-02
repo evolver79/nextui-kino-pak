@@ -92,6 +92,7 @@ static void on_usr2(int sig) {
   write(2, m, sizeof m - 1);
   void *bt[48]; int n = backtrace(bt, 48);
   backtrace_symbols_fd(bt, n, 2);
+  fsync(2);   // on the card before the power is cut
 }
 static int watchdog(void *u) {
   (void)u;
