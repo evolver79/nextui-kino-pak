@@ -1887,7 +1887,7 @@ static void draw_options(void) {
     static const char *DIMS[NDIM] = { "OFF", "LOW", "MEDIUM", "HIGH" };
     dot_opt(dot, x, y + 3 * P, cw, "Night dim", DIMS[settings.dim], f[O_DIM]);
     static const char *SLEEPS[PAUSESLEEP_MAX + 1] = { "OFF", "30 SEC", "1 MIN", "1.5 MIN" };
-    if (h700()) dot_opt(dot, x, y + 4 * P, cw, "Sleep when paused", SLEEPS[settings.pausesleep], f[O_PAUSESLEEP]);
+    if (h700()) dot_opt(dot, x, y + 4 * P, cw, "Sleep when idle", SLEEPS[settings.pausesleep], f[O_PAUSESLEEP]);
   }
   DotHint h[] = { { "<>", "Change" }, { "L1 R1", "Section" }, { "X", "Buttons" }, { "B", "Close" } };   // A changes too
   dot_dock(dot, h, 4);
@@ -2677,17 +2677,20 @@ static int tapped(Uint32 down_at) {
   return SDL_GetTicks() - down_at < 500 && !down && (!volume_at || volume_at < down_at);
 }
 
-// Paused for as long as Options says: the handheld sleeps, and wakes with the film paused where it was.
+// Left alone for as long as Options says: the handheld sleeps, and wakes where it was, a film still paused.
 static void go_to_sleep(void) {
   loop_tick = 0;   // not stuck
-  save_position();
-  if (jf_playing) jf_report(1, playing_jf.id, player_pos(), 1);
-  fprintf(stderr, "sleep: paused\n");
+  int film = player_active();
+  if (film) {
+    save_position();
+    if (jf_playing) jf_report(1, playing_jf.id, player_pos(), 1);
+  }
+  fprintf(stderr, "sleep: idle\n");
   player_suspend(); preview_source("", NULL);   // no file or connection open through the sleep
   sleep_now();
   fprintf(stderr, "sleep: awake\n");
-  if (jf_playing) { jf_again = 1; lost_tries = 0; retry_at = SDL_GetTicks() + 5000; }   // the Wi-Fi takes about 5 s to come back
-  else { player_open(playing, player_pos(), 1); preview_source(playing, NULL); }
+  if (film && jf_playing) { jf_again = 1; lost_tries = 0; retry_at = SDL_GetTicks() + 5000; }   // the Wi-Fi takes about 5 s to come back
+  else if (film) { player_open(playing, player_pos(), 1); preview_source(playing, NULL); }
   awake_at = SDL_GetTicks(); overlay_until = awake_at + DOT_AUTOHIDE_MS;
 }
 
@@ -2886,9 +2889,16 @@ int main(int argc, char **argv) {
       if (jf_again && !retry_at && !job_th && player_active() && player_duration() > 0) {   // open again
         lost_tries = 0; if (!player_paused() && player_buffering() < 0) jf_again = 0;
       }
-      if (h700() && settings.pausesleep && screen == SCR_PLAY && player_active() && player_paused() && !job_th && held < 0) {
-        Uint32 volume_at = volume_buttons(NULL); int pct;
-        if (SDL_GetTicks() - (volume_at > awake_at ? volume_at : awake_at) >= settings.pausesleep * 30000u && !sleep_charging() && !sleep_hdmi() && (dl_left(&pct), pct < 0)) {
+      // Left alone: a paused film, or a menu with no film playing behind it. Counted from when it came up, not only from
+      // the last button: a film that played to its end comes back to the list long after that.
+      static Uint32 still_at;
+      int still = player_active() ? player_paused() : screen == SCR_BROWSE || screen == SCR_DOWNLOAD || screen == SCR_OPTIONS || screen == SCR_HELP;
+      if (!still) still_at = SDL_GetTicks();
+      if (h700() && settings.pausesleep && still && !job_th && held < 0) {
+        Uint32 last = volume_buttons(NULL); int pct;
+        if (awake_at > last) last = awake_at;
+        if (still_at > last) last = still_at;
+        if (SDL_GetTicks() - last >= settings.pausesleep * 30000u && !sleep_charging() && !sleep_hdmi() && (dl_left(&pct), pct < 0)) {
           go_to_sleep(); held = -1; SDL_FlushEvents(SDL_CONTROLLERAXISMOTION, SDL_CONTROLLERBUTTONUP);
         }
       }

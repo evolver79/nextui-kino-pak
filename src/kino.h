@@ -69,7 +69,7 @@ typedef struct {
   int dim;                                   // DIM_*: darker than the screen's lowest brightness (START)
   int hidden;                                // list files and folders whose names start with a dot
   int list;                                  // libraries (covers) as a list with the info card beside it
-  int pausesleep;                            // sleep after this many half minutes paused, 0: never (H700)
+  int pausesleep;                            // sleep after this many half minutes paused or in a menu, 0: never (H700)
   int recent;                                // how many films "Recently played" lists, 0: no such row
 } Settings;
 #define RECENT_MAX 10
